@@ -22,6 +22,7 @@ from check_plan_filters import (
     TrendSnapshot,
     analyze_symbol,
     load_markets,
+    save_risk_override,
     summary_payload,
     watch_group_name,
 )
@@ -621,7 +622,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path not in {"/api/positions", "/api/trade-stats", "/api/settings"}:
+        if parsed.path not in {"/api/positions", "/api/trade-stats", "/api/settings", "/api/risk"}:
             self.send_json(404, {"error": "Страница не найдена."})
             return
         length_raw = self.headers.get("Content-Length", "0")
@@ -637,6 +638,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 snapshot = save_agent_positions(payload)
             elif parsed.path == "/api/settings":
                 snapshot = save_fee_percent(payload)
+            elif parsed.path == "/api/risk":
+                snapshot = save_risk_override(payload)
             else:
                 snapshot = save_trade_stats(payload)
         except (UnicodeDecodeError, json.JSONDecodeError):

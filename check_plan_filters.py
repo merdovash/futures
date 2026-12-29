@@ -32,7 +32,11 @@ FUNDING_MEMORY_TTL = timedelta(minutes=15)
 USUAL_FUNDING_PCT = 0.0032
 GRAM_THIN_VOLUME_USD = 2_000_000.0
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
+RISK_OVERRIDES_FILE = Path(__file__).resolve().parent / "risk_overrides.json"
 CACHE_LOCK = threading.Lock()
+RISK_LOCK = threading.Lock()
+MAX_LEVERAGE = 50
+MAX_RISK_PCT = 50.0
 
 STOCK_SYMBOLS = frozenset({"NVDA", "TSLA", "AMD", "INTC", "ANT", "SPCX", "AMZN", "AAPL"})
 INDEX_SYMBOLS = frozenset({"US100", "SPY"})
@@ -642,12 +646,125 @@ CALCULATED_RISK = {
 }
 
 
-def risk_plan(symbol: str) -> RiskPlan:
+def default_risk_plan(symbol: str) -> RiskPlan:
     if symbol in APPROVED_RISK:
         return APPROVED_RISK[symbol]
     if symbol in CALCULATED_RISK:
         return CALCULATED_RISK[symbol]
     raise RuntimeError(f"Для {symbol} нет утверждённого или рассчитанного риск-плана.")
+
+
+def as_override_number(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value != "":
+        try:
+            return float(value.replace(",", "."))
+        except ValueError:
+            return None
+    return None
+
+
+def risk_plan_from_override(item: object) -> RiskPlan | None:
+    if not isinstance(item, dict):
+        return None
+    leverage_raw = as_override_number(item.get("leverage"))
+    take_profit = as_override_number(item.get("take_profit_pct"))
+    stop = as_override_number(item.get("stop_pct"))
+    if leverage_raw is None or take_profit is None or stop is None:
+        return None
+    leverage = int(leverage_raw)
+    if leverage_raw != float(leverage):
+        return None
+    if leverage < 1 or leverage > MAX_LEVERAGE:
+        return None
+    if take_profit <= 0.0 or take_profit > MAX_RISK_PCT:
+        return None
+    if stop <= 0.0 or stop > MAX_RISK_PCT:
+        return None
+    return RiskPlan(leverage, take_profit, stop, "задано")
+
+
+def load_risk_overrides() -> dict[str, RiskPlan]:
+    if not RISK_OVERRIDES_FILE.exists():
+        return {}
+    try:
+        payload = json.loads(RISK_OVERRIDES_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    overrides: dict[str, RiskPlan] = {}
+    for symbol, item in payload.items():
+        if not isinstance(symbol, str) or symbol == "":
+            continue
+        plan = risk_plan_from_override(item)
+        if plan is not None:
+            overrides[symbol.upper()] = plan
+    return overrides
+
+
+def save_risk_overrides(overrides: dict[str, RiskPlan]) -> None:
+    payload: dict[str, dict[str, object]] = {}
+    for symbol, plan in overrides.items():
+        payload[symbol] = {
+            "leverage": plan.leverage,
+            "take_profit_pct": plan.take_profit_pct,
+            "stop_pct": plan.stop_pct,
+        }
+    tmp_path = RISK_OVERRIDES_FILE.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(RISK_OVERRIDES_FILE)
+
+
+def parse_risk_override(payload: object) -> tuple[str, RiskPlan]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Нужен объект с symbol, leverage, take_profit_pct и stop_pct.")
+    symbol_raw = payload.get("symbol")
+    if not isinstance(symbol_raw, str) or symbol_raw.strip() == "":
+        raise RuntimeError("Нужен тикер инструмента.")
+    symbol = symbol_raw.strip().upper()
+    default_risk_plan(symbol)
+    plan = risk_plan_from_override(payload)
+    if plan is None:
+        raise RuntimeError(
+            "Плечо должно быть целым от 1 до 50, тейк и стоп — больше 0 и не больше 50%."
+        )
+    return symbol, plan
+
+
+def save_risk_override(payload: object) -> dict[str, object]:
+    symbol, plan = parse_risk_override(payload)
+    with RISK_LOCK:
+        overrides = load_risk_overrides()
+        default_plan = default_risk_plan(symbol)
+        if (
+            plan.leverage == default_plan.leverage
+            and plan.take_profit_pct == default_plan.take_profit_pct
+            and plan.stop_pct == default_plan.stop_pct
+        ):
+            overrides.pop(symbol, None)
+            current = default_plan
+        else:
+            overrides[symbol] = plan
+            current = plan
+        save_risk_overrides(overrides)
+    return {
+        "symbol": symbol,
+        "leverage": current.leverage,
+        "take_profit_pct": current.take_profit_pct,
+        "stop_pct": current.stop_pct,
+        "risk_source": current.source,
+    }
+
+
+def risk_plan(symbol: str) -> RiskPlan:
+    overrides = load_risk_overrides()
+    if symbol in overrides:
+        return overrides[symbol]
+    return default_risk_plan(symbol)
 
 
 def take_profit_pct(symbol: str) -> float:

@@ -3,3 +3,5 @@ __pycache__/
 cache/
 platform_fee.json
 platform_fee.tmp
+risk_overrides.json
+risk_overrides.tmp

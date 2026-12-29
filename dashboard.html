@@ -268,12 +268,38 @@
       padding: 10px;
     }
     .stat b { display: block; margin-top: 4px; }
-    .stat.profit {
+    .stat .margin-pct {
+      display: block;
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .stat.profit,
+    .stat.risk {
       cursor: pointer;
       text-align: left;
       width: 100%;
       color: inherit;
       font: inherit;
+    }
+    .risk-form {
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .risk-form label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .risk-form input {
+      background: #243044;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
     }
     .stat.profit.active { outline: 1px solid var(--blue); }
     .chart-wrap.stats-view canvas,
@@ -316,14 +342,43 @@
     .tree-title { font-weight: 600; }
     .tree-votes { margin-top: 4px; font-size: 12px; }
     .tree-leaf {
-      margin: 8px 0 0 8px;
-      padding: 8px 0 0 12px;
-      border-left: 1px solid var(--line);
+      margin: 8px 0 0;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #10151e;
       cursor: pointer;
     }
+    .tree-leaf.long {
+      border-color: rgba(61, 190, 122, 0.8);
+      background: rgba(61, 190, 122, 0.1);
+    }
+    .tree-leaf.short {
+      border-color: rgba(226, 91, 91, 0.8);
+      background: rgba(226, 91, 91, 0.1);
+    }
+    .tree-leaf.both {
+      border-color: rgba(106, 167, 255, 0.8);
+      background: rgba(106, 167, 255, 0.1);
+    }
+    .tree-leaf.mixed {
+      border-color: rgba(215, 164, 65, 0.8);
+      background: rgba(215, 164, 65, 0.1);
+    }
     .tree-leaf:hover .tree-leaf-name { color: var(--blue); }
-    .tree-leaf-name { font-size: 13px; }
+    .tree-leaf-name { font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .tree-leaf-help { margin-top: 4px; }
+    .tpsl-mark {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .tpsl-mark.yes { color: var(--green); background: rgba(61, 190, 122, 0.15); }
+    .tpsl-mark.partial { color: var(--amber); background: rgba(215, 164, 65, 0.16); }
+    .tpsl-mark.no { color: var(--muted); background: rgba(147, 160, 181, 0.14); }
     .card-backdrop {
       position: fixed;
       inset: 0;
@@ -473,6 +528,28 @@
       <div class="fee-history" id="fee-history"></div>
     </aside>
   </div>
+  <div class="card-backdrop" id="risk-card" hidden>
+    <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="risk-card-title">
+      <button class="card-close" id="risk-card-close" type="button">Закрыть</button>
+      <h3 id="risk-card-title">Риск-план</h3>
+      <div class="muted" id="risk-card-source"></div>
+      <form class="risk-form" id="risk-form">
+        <label>
+          Плечо, ×
+          <input id="risk-leverage" name="leverage" type="text" inputmode="numeric" autocomplete="off">
+        </label>
+        <label>
+          Тейк-профит, %
+          <input id="risk-take-profit" name="take_profit_pct" type="text" inputmode="decimal" autocomplete="off">
+        </label>
+        <label>
+          Стоп-лосс, %
+          <input id="risk-stop" name="stop_pct" type="text" inputmode="decimal" autocomplete="off">
+        </label>
+        <button type="submit">Сохранить</button>
+      </form>
+    </div>
+  </div>
   <div class="card-backdrop" id="position-card" hidden>
     <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="position-card-title">
       <button class="card-close" id="position-card-close" type="button">Закрыть</button>
@@ -505,6 +582,8 @@
       <p id="indicator-card-short"></p>
       <h4>Где фильтр чаще ошибается</h4>
       <p id="indicator-card-weak"></p>
+      <h4>Рамки TP/SL</h4>
+      <p id="indicator-card-tpsl"></p>
     </div>
   </div>
   <script>
@@ -526,6 +605,13 @@
     const settingsStackEl = document.getElementById("settings-stack");
     const headerSelectedEl = document.getElementById("header-selected");
     const watchBackdropEl = document.getElementById("watch-backdrop");
+    const riskCardEl = document.getElementById("risk-card");
+    const riskCardTitleEl = document.getElementById("risk-card-title");
+    const riskCardSourceEl = document.getElementById("risk-card-source");
+    const riskFormEl = document.getElementById("risk-form");
+    const riskLeverageEl = document.getElementById("risk-leverage");
+    const riskTakeProfitEl = document.getElementById("risk-take-profit");
+    const riskStopEl = document.getElementById("risk-stop");
     const statusEl = document.getElementById("status");
     const errorEl = document.getElementById("error");
     const titleEl = document.getElementById("asset-title");
@@ -548,6 +634,7 @@
     const indicatorCardLongEl = document.getElementById("indicator-card-long");
     const indicatorCardShortEl = document.getElementById("indicator-card-short");
     const indicatorCardWeakEl = document.getElementById("indicator-card-weak");
+    const indicatorCardTpSlEl = document.getElementById("indicator-card-tpsl");
     let currentSymbol = "NVDA";
     let currentAsset = null;
     let viewMode = "chart";
@@ -560,6 +647,8 @@
         longRule: "Лонг разрешён, только если закрытая свеча бычья: закрытие выше открытия.",
         shortRule: "Шорт разрешён, только если закрытая свеча медвежья: закрытие ниже открытия.",
         weak: "Одна свеча часто оказывается шумом. После сильного хода свеча может закрыться в сторону сделки уже слишком поздно.",
+        tpSlMark: "частично",
+        tpSlNote: "Стоп можно поставить за минимум или максимум этой свечи. Тейк свеча не задаёт.",
       },
       "SMA6 / SMA18": {
         summary: "Короткий и средний тренд по средним закрытия.",
@@ -567,6 +656,8 @@
         longRule: "Лонг разрешён, если цена выше SMA6 и SMA6 не ниже SMA18.",
         shortRule: "Шорт разрешён, если цена ниже SMA6 и SMA6 не выше SMA18. Если цена между средними или средние спорят, вход пропускается.",
         weak: "Средние запаздывают. В боковике цена часто пилит SMA6 и SMA18, и фильтр даёт ложные разрешения.",
+        tpSlMark: "частично",
+        tpSlNote: "SMA6 или SMA18 можно взять как трейлинг-стоп. Тейк фильтр не задаёт.",
       },
       "Фильтр рынка": {
         summary: "Не входить против закрытой свечи рынка.",
@@ -574,6 +665,8 @@
         longRule: "Лонг акции или индекса разрешён, если US100 не медвежий и US100 со SPY не смотрят в разные стороны. Лонг крипты разрешён, если BTC не медвежий.",
         shortRule: "Шорт акции или индекса разрешён, если US100 не бычий и индексы не спорят. Шорт крипты разрешён, если BTC не бычий. Для BTC, металлов, сырья и валют фильтр голосует за обе стороны.",
         weak: "Рынок может развернуться уже после закрытия свечи. Фильтр не выбирает сам актив, он только запрещает вход против фона.",
+        tpSlMark: "нет",
+        tpSlNote: "Фильтр рынка даёт фон, ценовых рамок выхода нет.",
       },
       "Не догонять ход": {
         summary: "Не открывать сделку после уже пройденного тейка.",
@@ -581,6 +674,8 @@
         longRule: "Лонг разрешён, если актив за 24 часа ещё не вырос больше своего тейка.",
         shortRule: "Шорт разрешён, если актив за 24 часа ещё не упал больше своего тейка.",
         weak: "Фильтр не говорит, где входить. Он только запрещает догонять уже сделанный ход в ту же сторону.",
+        tpSlMark: "нет",
+        tpSlNote: "Фильтр сравнивает ход с уже заданным тейком. Новые рамки TP/SL он не предлагает.",
       },
       "Диапазон vs стоп": {
         summary: "Стоп должен переживать обычный шум суток.",
@@ -588,6 +683,8 @@
         longRule: "Лонг разрешён, если диапазон суток не шире двух стопов. Иначе актив в этот день только наблюдается.",
         shortRule: "Шорт использует то же правило: если сутки уже шире двух стопов, вход в обе стороны пропускается.",
         weak: "Широкий диапазон может быть началом тренда, а не только шумом. Фильтр в такой день просто не даёт открывать сделку.",
+        tpSlMark: "частично",
+        tpSlNote: "Диапазон суток задаёт ширину шума. Фильтр сверяет её с уже заданным стопом и новых цен не считает.",
       },
       "Календарь": {
         summary: "Запрет новых входов вокруг событий и тонкой сессии.",
@@ -595,6 +692,8 @@
         longRule: "Лонг разрешён, если сейчас нет календарного запрета. За 30 минут до события и 30 минут после него новые входы не открываются.",
         shortRule: "Шорт использует тот же календарный запрет. Для акций и индексов дополнительно закрыты выходные, 1 января и первые полчаса американской сессии.",
         weak: "Календарь не предсказывает направление. Он только убирает вход в момент, когда цена часто дёргается на новости или открытии.",
+        tpSlMark: "нет",
+        tpSlNote: "Календарь запрещает вход. Уровней тейка и стопа он не даёт.",
       },
       "Три 4ч свечи": {
         summary: "Продолжается ход или уже сломался.",
@@ -602,6 +701,8 @@
         longRule: "Лонг разрешён, если среди трёх свечей хотя бы две бычьи и последняя закрытая свеча тоже бычья.",
         shortRule: "Шорт разрешён, если среди трёх свечей хотя бы две медвежьи и последняя закрытая свеча тоже медвежья.",
         weak: "Серия из трёх свечей может сломаться на следующей. Фильтр запаздывает и не показывает место входа.",
+        tpSlMark: "нет",
+        tpSlNote: "Серия показывает продолжение хода. Уровней выхода нет.",
       },
       "Край диапазона": {
         summary: "Не входить у самого края суточного хода.",
@@ -609,6 +710,8 @@
         longRule: "Лонг разрешён, если цена ещё не в верхних 20% диапазона суток.",
         shortRule: "Шорт разрешён, если цена ещё не в нижних 20% диапазона суток.",
         weak: "В сильном тренде цена может долго идти у края диапазона. Фильтр тогда запрещает вход по продолжению.",
+        tpSlMark: "да",
+        tpSlNote: "Стоп можно поставить за край суточного диапазона, тейк — к противоположному краю.",
       },
       "Фандинг": {
         summary: "Не держать сторону, которую уже дорого финансировать.",
@@ -616,6 +719,8 @@
         longRule: "Лонг разрешён, если фандинг не выше обычного или платят не лонги. Если данных нет, фильтр вход не запрещает.",
         shortRule: "Шорт разрешён, если фандинг не выше обычного или платят не шорты. Если данных нет, фильтр вход не запрещает.",
         weak: "Высокий фандинг может держаться долго и сам по себе не разворачивает цену.",
+        tpSlMark: "нет",
+        tpSlNote: "Фандинг показывает стоимость удержания стороны. Ценовых рамок нет.",
       },
       "Объём контракта": {
         summary: "На тонком рынке стоп чаще исполняется с проскальзыванием.",
@@ -623,6 +728,8 @@
         longRule: "Лонг разрешён, если суточный оборот не ниже 2 000 000 USD.",
         shortRule: "Шорт использует то же правило: тонкий рынок запрещает вход в обе стороны.",
         weak: "Объём не даёт направления. Крупный оборот бывает и перед разворотом.",
+        tpSlMark: "нет",
+        tpSlNote: "Объём влияет на исполнение стопа. Уровни тейка и стопа он не задаёт.",
       },
     };
     let watchItems = [];
@@ -711,6 +818,13 @@
       return "mixed";
     }
 
+    function leafClass(row) {
+      if (row.long_ok && row.short_ok) return "both";
+      if (row.long_ok) return "long";
+      if (row.short_ok) return "short";
+      return "mixed";
+    }
+
     function groupVoteHtml(group) {
       const total = group.strategy_count || 1;
       const longCls = sideClass("long", group.long_for, group.long_against);
@@ -725,7 +839,20 @@
         longRule: "Правило лонга ещё не записано.",
         shortRule: "Правило шорта ещё не записано.",
         weak: "Слабое место ещё не записано.",
+        tpSlMark: "нет",
+        tpSlNote: "Рамки TP/SL для этого фильтра ещё не записаны.",
       };
+    }
+
+    function tpSlMarkClass(mark) {
+      if (mark === "да") return "yes";
+      if (mark === "частично") return "partial";
+      return "no";
+    }
+
+    function tpSlMarkHtml(help) {
+      const mark = help.tpSlMark || "нет";
+      return `<span class="tpsl-mark ${tpSlMarkClass(mark)}">TP/SL: ${mark}</span>`;
     }
 
     function closeIndicatorCard() {
@@ -746,13 +873,14 @@
       indicatorCardLongEl.textContent = help.longRule;
       indicatorCardShortEl.textContent = help.shortRule;
       indicatorCardWeakEl.textContent = help.weak;
+      indicatorCardTpSlEl.innerHTML = `${tpSlMarkHtml(help)} ${help.tpSlNote || ""}`;
       indicatorCardEl.hidden = false;
     }
 
     function renderLeaf(row) {
       const help = indicatorHelp(row.name);
-      return `<div class="tree-leaf" data-indicator="${row.name}">
-        <div class="tree-leaf-name">${row.name}</div>
+      return `<div class="tree-leaf ${leafClass(row)}" data-indicator="${row.name}">
+        <div class="tree-leaf-name">${row.name}${tpSlMarkHtml(help)}</div>
         <div class="muted tree-leaf-help">${help.summary}</div>
         <div class="tree-votes">
           <span class="${row.long_ok ? "long" : "neutral"}">Лонг: за ${row.long_for}, против ${row.long_against}</span>
@@ -928,6 +1056,21 @@
       </button>`;
     }
 
+    function marginPct(pricePct, leverage) {
+      return Number(pricePct) * Number(leverage);
+    }
+
+    function marginPctHtml(pricePct, leverage, sign, cls) {
+      return `<span class="margin-pct ${cls}">${sign}${marginPct(pricePct, leverage).toFixed(1)}% к марже</span>`;
+    }
+
+    function riskPlanNote(asset) {
+      const takeProfit = Number(asset.take_profit_pct);
+      const stop = Number(asset.stop_pct);
+      const leverage = Number(asset.leverage);
+      return `Риск-план (${asset.risk_source}): плечо ${leverage}×, тейк +${takeProfit.toFixed(1)}% (+${marginPct(takeProfit, leverage).toFixed(1)}% к марже), стоп −${stop.toFixed(1)}% (−${marginPct(stop, leverage).toFixed(1)}% к марже).`;
+    }
+
     function renderStats(asset) {
       const currency = tradeStats && tradeStats.currency ? tradeStats.currency : "USDT";
       statsEl.innerHTML = `
@@ -936,9 +1079,19 @@
         <div class="stat"><span class="muted">24ч</span><b>${signed(asset.change_24h_pct)}</b></div>
         <div class="stat"><span class="muted">SMA6 / SMA18</span><b>${fmt(asset.sma_fast, 5)} / ${fmt(asset.sma_slow, 5)}</b></div>
         <div class="stat"><span class="muted">Диапазон 24ч</span><b>${Number(asset.range_24h_pct).toFixed(2)}%</b></div>
-        <div class="stat"><span class="muted">Плечо (${asset.risk_source})</span><b>${asset.leverage}×</b></div>
-        <div class="stat"><span class="muted">Тейк-профит</span><b class="up">+${Number(asset.take_profit_pct).toFixed(1)}%</b></div>
-        <div class="stat"><span class="muted">Стоп-лосс</span><b class="down">−${Number(asset.stop_pct).toFixed(1)}%</b></div>
+        <button class="stat risk" type="button" data-risk-field="leverage">
+          <span class="muted">Плечо (${asset.risk_source})</span><b>${asset.leverage}×</b>
+        </button>
+        <button class="stat risk" type="button" data-risk-field="take_profit_pct">
+          <span class="muted">Тейк-профит</span>
+          <b class="up">+${Number(asset.take_profit_pct).toFixed(1)}%</b>
+          ${marginPctHtml(asset.take_profit_pct, asset.leverage, "+", "up")}
+        </button>
+        <button class="stat risk" type="button" data-risk-field="stop_pct">
+          <span class="muted">Стоп-лосс</span>
+          <b class="down">−${Number(asset.stop_pct).toFixed(1)}%</b>
+          ${marginPctHtml(asset.stop_pct, asset.leverage, "−", "down")}
+        </button>
       `;
     }
 
@@ -1031,7 +1184,10 @@
           ${group.checks.map(renderLeaf).join("")}
         </details>`;
       }).join("");
-      notesEl.innerHTML = asset.notes.map((note) => `<div>${note}</div>`).join("") +
+      notesEl.innerHTML = asset.notes.map((note) => {
+        const text = String(note).startsWith("Риск-план") ? riskPlanNote(asset) : note;
+        return `<div>${text}</div>`;
+      }).join("") +
         "<div>Это сверка фильтров, а не команда открывать сделку.</div>";
       if (openIndicatorName) openIndicatorCard(openIndicatorName);
     }
@@ -1322,7 +1478,48 @@
       if (!isAdaptiveLayout()) closeWatchMenu();
     });
 
+    function closeRiskCard() {
+      riskCardEl.hidden = true;
+    }
+
+    function openRiskCard(field) {
+      if (!currentAsset) return;
+      riskCardTitleEl.textContent = `${currentAsset.symbol}: плечо, тейк и стоп`;
+      riskCardSourceEl.textContent = `Сейчас источник: ${currentAsset.risk_source}.`;
+      riskLeverageEl.value = String(currentAsset.leverage);
+      riskTakeProfitEl.value = String(currentAsset.take_profit_pct).replace(".", ",");
+      riskStopEl.value = String(currentAsset.stop_pct).replace(".", ",");
+      riskCardEl.hidden = false;
+      if (field === "take_profit_pct") riskTakeProfitEl.focus();
+      else if (field === "stop_pct") riskStopEl.focus();
+      else riskLeverageEl.focus();
+    }
+
+    async function saveRiskPlan(event) {
+      event.preventDefault();
+      if (!currentAsset) return;
+      const response = await fetch("/api/risk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbol: currentAsset.symbol,
+          leverage: riskLeverageEl.value,
+          take_profit_pct: riskTakeProfitEl.value,
+          stop_pct: riskStopEl.value,
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка сохранения риск-плана");
+      closeRiskCard();
+      await loadWatchlist();
+    }
+
     statsEl.addEventListener("click", (event) => {
+      const riskWidget = event.target.closest("[data-risk-field]");
+      if (riskWidget) {
+        openRiskCard(riskWidget.dataset.riskField);
+        return;
+      }
       const widget = event.target.closest("#profit-widget");
       if (!widget) return;
       if (viewMode === "all-stats") return;
@@ -1331,6 +1528,18 @@
         return;
       }
       showAssetStats();
+    });
+
+    riskFormEl.addEventListener("submit", (event) => {
+      saveRiskPlan(event).catch((error) => setError(error.message));
+    });
+
+    riskCardEl.addEventListener("click", (event) => {
+      if (event.target === riskCardEl) closeRiskCard();
+    });
+
+    document.getElementById("risk-card-close").addEventListener("click", () => {
+      closeRiskCard();
     });
 
     watchlistEl.addEventListener("toggle", (event) => {
@@ -1387,6 +1596,7 @@
       if (event.key !== "Escape") return;
       if (!settingsStackEl.hidden) closeSettingsStack();
       if (document.body.classList.contains("watch-open")) closeWatchMenu();
+      if (!riskCardEl.hidden) closeRiskCard();
       if (!positionCardEl.hidden) closePositionCard();
       if (!indicatorCardEl.hidden) closeIndicatorCard();
     });
