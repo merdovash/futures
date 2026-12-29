@@ -33,10 +33,25 @@
       padding: 16px 20px;
       border-bottom: 1px solid var(--line);
     }
+    .header-start {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      min-width: 0;
+    }
     .header-actions {
       display: flex;
       gap: 8px;
       align-items: center;
+    }
+    .icon-btn.menu-btn { display: none; }
+    .header-selected {
+      display: none;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .watch-backdrop {
+      display: none;
     }
     .icon-btn {
       width: 38px;
@@ -361,14 +376,47 @@
       .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-trade { grid-template-columns: 1fr 1fr; }
       .fee-history-row { grid-template-columns: 1fr; }
+      .icon-btn.menu-btn { display: inline-flex; }
+      .header-selected { display: block; }
+      h1 { display: none; }
+      .watch-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(8, 11, 16, 0.55);
+        z-index: 25;
+      }
+      .watch-backdrop[hidden] { display: none; }
+      #watchlist {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(320px, 88vw);
+        max-height: none;
+        z-index: 26;
+        transform: translateX(-105%);
+        transition: transform 0.2s ease;
+        border-right: 1px solid var(--line);
+        border-bottom: 0;
+      }
+      body.watch-open #watchlist { transform: none; }
     }
   </style>
 </head>
 <body>
   <header>
-    <div>
-      <h1>Дашборд фильтров плана</h1>
-      <div class="muted" id="status">Загрузка рынка...</div>
+    <div class="header-start">
+      <button class="icon-btn menu-btn" id="watch-open" type="button" title="Инструменты" aria-label="Инструменты">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/>
+        </svg>
+      </button>
+      <div>
+        <h1>Дашборд фильтров плана</h1>
+        <div class="header-selected" id="header-selected">NVDA</div>
+        <div class="muted" id="status">Загрузка рынка...</div>
+      </div>
     </div>
     <div class="header-actions">
       <button id="refresh" type="button">Обновить</button>
@@ -379,6 +427,7 @@
       </button>
     </div>
   </header>
+  <div class="watch-backdrop" id="watch-backdrop" hidden></div>
   <div class="layout">
     <aside class="panel" id="watchlist"></aside>
     <main class="chart-wrap">
@@ -475,6 +524,8 @@
     const feeHistoryEl = document.getElementById("fee-history");
     const feeFormEl = document.getElementById("fee-form");
     const settingsStackEl = document.getElementById("settings-stack");
+    const headerSelectedEl = document.getElementById("header-selected");
+    const watchBackdropEl = document.getElementById("watch-backdrop");
     const statusEl = document.getElementById("status");
     const errorEl = document.getElementById("error");
     const titleEl = document.getElementById("asset-title");
@@ -900,8 +951,32 @@
       notesEl.innerHTML = "";
     }
 
+    function selectedTitle() {
+      return viewMode === "all-stats" ? "Все" : currentSymbol;
+    }
+
+    function updateHeaderSelected() {
+      headerSelectedEl.textContent = selectedTitle();
+    }
+
+    function isAdaptiveLayout() {
+      return window.matchMedia("(max-width: 1100px)").matches;
+    }
+
+    function openWatchMenu() {
+      if (!isAdaptiveLayout()) return;
+      document.body.classList.add("watch-open");
+      watchBackdropEl.hidden = false;
+    }
+
+    function closeWatchMenu() {
+      document.body.classList.remove("watch-open");
+      watchBackdropEl.hidden = true;
+    }
+
     function applyMainView() {
       const statsView = viewMode !== "chart";
+      updateHeaderSelected();
       chartWrapEl.classList.toggle("stats-view", statsView);
       canvas.hidden = statsView;
       legendEl.hidden = statsView;
@@ -1039,6 +1114,7 @@
     async function loadAsset(symbol) {
       currentSymbol = symbol;
       viewMode = "chart";
+      updateHeaderSelected();
       renderWatchlist();
       const response = await fetch(`/api/asset?symbol=${encodeURIComponent(symbol)}`);
       const payload = await response.json();
@@ -1221,15 +1297,29 @@
       }
       if (event.target.closest("[data-all-stats]")) {
         showAllStats();
+        closeWatchMenu();
         return;
       }
       const row = event.target.closest("[data-symbol]");
       if (!row) return;
       try {
         await loadAsset(row.dataset.symbol);
+        closeWatchMenu();
       } catch (error) {
         setError(error.message);
       }
+    });
+
+    document.getElementById("watch-open").addEventListener("click", () => {
+      openWatchMenu();
+    });
+
+    watchBackdropEl.addEventListener("click", () => {
+      closeWatchMenu();
+    });
+
+    window.addEventListener("resize", () => {
+      if (!isAdaptiveLayout()) closeWatchMenu();
     });
 
     statsEl.addEventListener("click", (event) => {
@@ -1296,6 +1386,7 @@
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       if (!settingsStackEl.hidden) closeSettingsStack();
+      if (document.body.classList.contains("watch-open")) closeWatchMenu();
       if (!positionCardEl.hidden) closePositionCard();
       if (!indicatorCardEl.hidden) closeIndicatorCard();
     });
