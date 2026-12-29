@@ -277,7 +277,7 @@ def fetch_json(path: str, query: dict[str, str]) -> dict[str, object]:
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.URLError as error:
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
         raise RuntimeError(f"Не удалось получить данные Lighter: {error}") from error
     if not isinstance(payload, dict):
         raise RuntimeError("Lighter вернул неожиданный ответ.")
@@ -1171,7 +1171,7 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
             return remember_reliability(disk_scores, now_utc)
         try:
             computed = compute_indicator_reliability()
-        except RuntimeError:
+        except (RuntimeError, TimeoutError, OSError):
             return {}
         if not reliability_has_samples(computed):
             return computed
@@ -1183,7 +1183,10 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
 def indicators_settings_payload() -> dict[str, object]:
     disabled = load_disabled_indicators()
     inverted = load_inverted_indicators()
-    reliability = load_indicator_reliability()
+    try:
+        reliability = load_indicator_reliability()
+    except (RuntimeError, TimeoutError, OSError):
+        reliability = {}
     indicators: list[dict[str, object]] = []
     for name, group in INDICATOR_CATALOG:
         inverted_on = name in inverted

@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import traceback
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -612,7 +613,15 @@ def save_fee_percent(payload: object) -> dict[str, object]:
 
 def dashboard_settings_payload() -> dict[str, object]:
     payload = load_fee_settings()
-    indicators = indicators_settings_payload()
+    try:
+        indicators = indicators_settings_payload()
+    except (RuntimeError, TimeoutError, OSError):
+        traceback.print_exc()
+        indicators = {
+            "disabled": [],
+            "inverted": [],
+            "indicators": [],
+        }
     payload["disabled_indicators"] = indicators.get("disabled")
     payload["inverted_indicators"] = indicators.get("inverted")
     payload["indicators"] = indicators.get("indicators")
@@ -1039,6 +1048,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except RuntimeError as error:
             self.send_json(502, {"error": str(error)})
             return
+        except (TimeoutError, OSError) as error:
+            self.send_json(502, {"error": str(error)})
+            return
+        except Exception:
+            traceback.print_exc()
+            self.send_json(500, {"error": "Внутренняя ошибка сервера."})
+            return
         self.send_json(404, {"error": "Страница не найдена."})
 
     def do_POST(self) -> None:
@@ -1106,6 +1122,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         except RuntimeError as error:
             self.send_json(400, {"error": str(error)})
+            return
+        except (TimeoutError, OSError) as error:
+            self.send_json(502, {"error": str(error)})
+            return
+        except Exception:
+            traceback.print_exc()
+            self.send_json(500, {"error": "Внутренняя ошибка сервера."})
             return
         self.send_json(200, snapshot)
 
