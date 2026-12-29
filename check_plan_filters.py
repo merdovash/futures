@@ -114,6 +114,7 @@ INDICATOR_CATALOG: tuple[tuple[str, str], ...] = (
     ("Календарь", GROUP_CALENDAR),
 )
 INDICATOR_NAMES = frozenset(name for name, _group in INDICATOR_CATALOG)
+INVERTIBLE_INDICATORS = frozenset({"SMA6 / SMA18", "Календарь"})
 RANGE_EDGE_SHARE = 0.20
 
 
@@ -439,6 +440,16 @@ def fetch_mark_candles(market_id: int, count_back: int) -> list[Candle]:
         )
     candles.sort(key=lambda candle: candle.open_time)
     return candles
+
+
+def markets_fetched_at() -> datetime | None:
+    with CACHE_LOCK:
+        return _market_cache_at
+
+
+def candles_fetched_at(market_id: int) -> datetime | None:
+    with CACHE_LOCK:
+        return _candle_memory_at.get(market_id)
 
 
 def load_markets() -> list[MarketInfo]:
@@ -790,30 +801,46 @@ def risk_plan(symbol: str) -> RiskPlan:
     return default_risk_plan(symbol)
 
 
-def load_disabled_indicators() -> frozenset[str]:
+def read_indicator_settings_file() -> dict[str, object]:
     if not DISABLED_INDICATORS_FILE.exists():
-        return frozenset()
+        return {}
     try:
         payload = json.loads(DISABLED_INDICATORS_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return frozenset()
+        return {}
     if not isinstance(payload, dict):
-        return frozenset()
-    raw = payload.get("disabled")
+        return {}
+    return payload
+
+
+def names_from_settings_list(raw: object, allowed: frozenset[str]) -> frozenset[str]:
     if not isinstance(raw, list):
         return frozenset()
-    disabled: set[str] = set()
+    names: set[str] = set()
     for item in raw:
-        if isinstance(item, str) and item in INDICATOR_NAMES:
-            disabled.add(item)
+        if isinstance(item, str) and item in allowed:
+            names.add(item)
+    return frozenset(names)
+
+
+def load_disabled_indicators() -> frozenset[str]:
+    payload = read_indicator_settings_file()
+    disabled = names_from_settings_list(payload.get("disabled"), INDICATOR_NAMES)
     if len(disabled) >= len(INDICATOR_CATALOG):
         return frozenset()
-    return frozenset(disabled)
+    return disabled
 
 
-def save_disabled_indicators(disabled: frozenset[str]) -> None:
-    ordered = [name for name, _group in INDICATOR_CATALOG if name in disabled]
-    payload = {"disabled": ordered}
+def load_inverted_indicators() -> frozenset[str]:
+    payload = read_indicator_settings_file()
+    return names_from_settings_list(payload.get("inverted"), INVERTIBLE_INDICATORS)
+
+
+def save_indicator_settings_file(disabled: frozenset[str], inverted: frozenset[str]) -> None:
+    payload = {
+        "disabled": [name for name, _group in INDICATOR_CATALOG if name in disabled],
+        "inverted": [name for name, _group in INDICATOR_CATALOG if name in inverted],
+    }
     tmp_path = DISABLED_INDICATORS_FILE.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp_path.replace(DISABLED_INDICATORS_FILE)
@@ -901,16 +928,26 @@ def add_reliability_sample(
             score.hits += 1
 
 
-def reliability_payload(score: ReliabilityScore) -> dict[str, object]:
+def reliability_payload(
+    score: ReliabilityScore,
+    inverted_score: ReliabilityScore | None = None,
+) -> dict[str, object]:
     if score.samples <= 0:
-        return {
+        payload: dict[str, object] = {
             "reliability_pct": None,
             "reliability_samples": 0,
         }
-    return {
-        "reliability_pct": round(100.0 * score.hits / float(score.samples), 1),
-        "reliability_samples": score.samples,
-    }
+    else:
+        payload = {
+            "reliability_pct": round(100.0 * score.hits / float(score.samples), 1),
+            "reliability_samples": score.samples,
+        }
+    if inverted_score is None:
+        return payload
+    inverted_payload = reliability_payload(inverted_score)
+    payload["inverted_reliability_pct"] = inverted_payload.get("reliability_pct")
+    payload["inverted_reliability_samples"] = inverted_payload.get("reliability_samples")
+    return payload
 
 
 def compute_indicator_reliability() -> dict[str, dict[str, object]]:
@@ -941,6 +978,8 @@ def compute_indicator_reliability() -> dict[str, dict[str, object]]:
     scores: dict[str, ReliabilityScore] = {}
     for name, _group in INDICATOR_CATALOG:
         scores[name] = ReliabilityScore(0, 0)
+    inverted_sma_score = ReliabilityScore(0, 0)
+    inverted_calendar_score = ReliabilityScore(0, 0)
     for symbol in WATCHLIST:
         asset_candles = candle_history.get(symbol)
         us100_candles = candle_history.get("US100")
@@ -992,9 +1031,30 @@ def compute_indicator_reliability() -> dict[str, dict[str, object]]:
                 if score is None:
                     continue
                 add_reliability_sample(score, row.long_ok, row.short_ok, change_pct, stop_value)
+                if row.name == "SMA6 / SMA18":
+                    add_reliability_sample(
+                        inverted_sma_score,
+                        row.short_ok,
+                        row.long_ok,
+                        change_pct,
+                        stop_value,
+                    )
+                if row.name == "Календарь":
+                    add_reliability_sample(
+                        inverted_calendar_score,
+                        not row.long_ok,
+                        not row.short_ok,
+                        change_pct,
+                        stop_value,
+                    )
     payload: dict[str, dict[str, object]] = {}
     for name, score in scores.items():
-        payload[name] = reliability_payload(score)
+        inverted_score: ReliabilityScore | None = None
+        if name == "SMA6 / SMA18":
+            inverted_score = inverted_sma_score
+        elif name == "Календарь":
+            inverted_score = inverted_calendar_score
+        payload[name] = reliability_payload(score, inverted_score)
     return payload
 
 
@@ -1040,10 +1100,22 @@ def read_reliability_disk_cache(now_utc: datetime) -> dict[str, dict[str, object
             return None
         if pct is not None and not isinstance(pct, (int, float)):
             return None
-        scores[name] = {
+        item_score: dict[str, object] = {
             "reliability_pct": None if pct is None else float(pct),
             "reliability_samples": samples,
         }
+        if name in INVERTIBLE_INDICATORS:
+            inverted_samples = item.get("inverted_reliability_samples")
+            inverted_pct = item.get("inverted_reliability_pct")
+            if not isinstance(inverted_samples, int):
+                return None
+            if inverted_pct is not None and not isinstance(inverted_pct, (int, float)):
+                return None
+            item_score["inverted_reliability_pct"] = (
+                None if inverted_pct is None else float(inverted_pct)
+            )
+            item_score["inverted_reliability_samples"] = inverted_samples
+        scores[name] = item_score
     if not reliability_has_samples(scores):
         return None
     return scores
@@ -1110,23 +1182,33 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
 
 def indicators_settings_payload() -> dict[str, object]:
     disabled = load_disabled_indicators()
+    inverted = load_inverted_indicators()
     reliability = load_indicator_reliability()
     indicators: list[dict[str, object]] = []
     for name, group in INDICATOR_CATALOG:
+        inverted_on = name in inverted
         item: dict[str, object] = {
             "name": name,
             "group": group,
             "enabled": name not in disabled,
+            "invertible": name in INVERTIBLE_INDICATORS,
+            "inverted": inverted_on,
             "reliability_pct": None,
             "reliability_samples": 0,
+            "inverted_reliability_pct": None,
+            "inverted_reliability_samples": 0,
         }
         score = reliability.get(name)
         if isinstance(score, dict):
             item["reliability_pct"] = score.get("reliability_pct")
             item["reliability_samples"] = score.get("reliability_samples")
+            if name in INVERTIBLE_INDICATORS:
+                item["inverted_reliability_pct"] = score.get("inverted_reliability_pct")
+                item["inverted_reliability_samples"] = score.get("inverted_reliability_samples")
         indicators.append(item)
     return {
         "disabled": [name for name, _group in INDICATOR_CATALOG if name in disabled],
+        "inverted": [name for name, _group in INDICATOR_CATALOG if name in inverted],
         "indicators": indicators,
     }
 
@@ -1147,14 +1229,70 @@ def save_indicator_settings(payload: object) -> dict[str, object]:
         disabled.add(name)
     if len(disabled) >= len(INDICATOR_CATALOG):
         raise RuntimeError("Нужно оставить хотя бы один индикатор.")
+    raw_inverted = payload.get("inverted")
+    inverted: set[str]
+    if raw_inverted is None:
+        inverted = set(load_inverted_indicators())
+    else:
+        if not isinstance(raw_inverted, list):
+            raise RuntimeError("Нужен список inverted.")
+        inverted = set()
+        for item in raw_inverted:
+            if not isinstance(item, str) or item.strip() == "":
+                raise RuntimeError("Имя индикатора должно быть строкой.")
+            name = item.strip()
+            if name not in INVERTIBLE_INDICATORS:
+                raise RuntimeError(f"Индикатор нельзя развернуть: {name}")
+            inverted.add(name)
     with INDICATOR_LOCK:
-        save_disabled_indicators(frozenset(disabled))
+        save_indicator_settings_file(frozenset(disabled), frozenset(inverted))
         return indicators_settings_payload()
+
+
+def invert_check_row(row: CheckRow) -> CheckRow:
+    if row.name == "Календарь":
+        inverted_ok = not row.long_ok
+        detail = (
+            "Календарный запрет наоборот: вход разрешён только в закрытое окном время."
+            if inverted_ok
+            else f"{row.detail} Запрет наоборот: обычное окно сейчас закрыто."
+        )
+        return CheckRow(
+            name=row.name,
+            group=row.group,
+            long_ok=inverted_ok,
+            short_ok=inverted_ok,
+            detail=detail,
+        )
+    return CheckRow(
+        name=row.name,
+        group=row.group,
+        long_ok=row.short_ok,
+        short_ok=row.long_ok,
+        detail=f"{row.detail}, голос наоборот",
+    )
+
+
+def apply_indicator_inversion(rows: list[CheckRow]) -> list[CheckRow]:
+    inverted = load_inverted_indicators()
+    if not inverted:
+        return rows
+    result: list[CheckRow] = []
+    for row in rows:
+        if row.name in inverted:
+            result.append(invert_check_row(row))
+        else:
+            result.append(row)
+    return result
 
 
 def enabled_checks(rows: list[CheckRow]) -> list[CheckRow]:
     disabled = load_disabled_indicators()
     return [row for row in rows if row.name not in disabled]
+
+
+def live_checks(rows: list[CheckRow]) -> list[CheckRow]:
+    return enabled_checks(apply_indicator_inversion(rows))
 
 
 def take_profit_pct(symbol: str) -> float:
@@ -1499,7 +1637,7 @@ def analyze_symbol(
 
     funding = load_funding(market.market_id)
     calendar = calendar_block(symbol, now_utc)
-    checks = enabled_checks(
+    checks = live_checks(
         evaluate_checks(
             snapshot,
             snapshot_cache["US100"],
@@ -1888,7 +2026,7 @@ def main(argv: list[str]) -> int:
         btc = build_snapshot("BTC", load_mark_candles(btc_market.market_id), now_utc)
         funding = load_funding(market.market_id)
         calendar = calendar_block(symbol, now_utc)
-        rows = enabled_checks(evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding))
+        rows = live_checks(evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding))
         notes = extra_notes(symbol, market, funding)
         print_report(snapshot, rows, notes, now_utc)
     except RuntimeError as error:

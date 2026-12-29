@@ -27,11 +27,18 @@
       --sma-slow: #7d8cff;
     }
     * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+    }
     body {
       margin: 0;
       font-family: "Segoe UI", sans-serif;
       background: var(--bg);
       color: var(--text);
+      height: 100dvh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
     }
     * {
       scrollbar-width: thin;
@@ -76,6 +83,7 @@
       position: relative;
       z-index: 50;
       background: var(--bg);
+      flex: 0 0 auto;
     }
     .header-start {
       display: flex;
@@ -85,10 +93,30 @@
     }
     .icon-btn.back-btn[hidden] { display: none; }
     .header-actions {
-      display: flex;
-      gap: 8px;
+      display: inline-flex;
+      gap: 0;
       align-items: center;
+      padding: 2px;
+      background: #243044;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      flex: 0 0 auto;
     }
+    .header-actions .icon-btn {
+      width: 32px;
+      height: 32px;
+      border: 0;
+      background: transparent;
+      border-radius: 999px;
+      color: var(--text);
+    }
+    .header-actions .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .header-actions .icon-btn:active {
+      background: rgba(106, 167, 255, 0.18);
+    }
+    .header-actions .icon-btn[hidden] { display: none; }
     .trade-bar {
       display: flex;
       flex-wrap: wrap;
@@ -179,6 +207,9 @@
       padding: 18px 20px 20px;
       overflow: auto;
     }
+    .stack-panel.wide {
+      width: min(640px, 100%);
+    }
     .stack-head {
       display: flex;
       justify-content: space-between;
@@ -200,7 +231,10 @@
     .layout {
       display: grid;
       grid-template-columns: 328px 1fr 400px;
-      min-height: calc(100vh - 74px);
+      flex: 1 1 auto;
+      min-height: 0;
+      height: calc(100dvh - var(--header-h, 74px));
+      overflow: hidden;
     }
     .ops-panel {
       border-top: 1px solid var(--line);
@@ -228,8 +262,8 @@
       margin: 0 0 14px;
     }
     .open-list[hidden] { display: none; }
-    .fee-ledger { margin: 0 0 14px; }
-    .fee-ledger h2 { margin: 0 0 8px; font-size: 16px; }
+    .fee-ledger-bar { margin: 0 0 14px; }
+    .fee-ledger { margin: 0; }
     .fee-row {
       display: grid;
       grid-template-columns: 70px 70px 1fr 90px 90px 90px;
@@ -280,50 +314,192 @@
     }
     .indicator-settings {
       display: grid;
-      gap: 12px;
+      gap: 16px;
       margin-top: 18px;
     }
     .indicator-settings h3 {
       margin: 0;
       font-size: 16px;
     }
-    .indicator-toggle-group {
+    #indicator-settings {
       display: grid;
-      gap: 6px;
-    }
-    .indicator-toggle-group h4 {
-      margin: 0;
-      font-size: 13px;
-      color: var(--muted);
-      font-weight: 600;
-    }
-    .indicator-toggle {
-      display: flex;
-      align-items: center;
       gap: 10px;
-      padding: 8px 10px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #141a24;
-      font-size: 13px;
     }
-    .indicator-toggle input {
+    .indicator-choice {
+      overflow: hidden;
+      border-radius: 22px;
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(106, 167, 255, 0.12), transparent 46%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border: 1px solid rgba(147, 160, 181, 0.22);
+    }
+    .indicator-choice.is-off {
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(147, 160, 181, 0.08), transparent 46%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+    }
+    .indicator-choice.mode-reverse {
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(215, 164, 65, 0.16), transparent 48%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border-color: rgba(215, 164, 65, 0.28);
+    }
+    .indicator-choice-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 16px 16px 0;
+    }
+    .indicator-choice-head h4 {
+      margin: 2px 0 0;
+      font-size: 22px;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+    .indicator-power {
+      position: relative;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 51px;
+      height: 31px;
+      cursor: pointer;
+    }
+    .indicator-power input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .indicator-power .ios-switch {
+      display: block;
+      position: relative;
+      width: 51px;
+      height: 31px;
+      border-radius: 999px;
+      background: #39393d;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+      transition: background 0.18s ease;
+    }
+    .indicator-power .ios-switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 27px;
+      height: 27px;
+      border-radius: 999px;
+      background: #fff;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+      transition: transform 0.18s ease;
+    }
+    .indicator-choice.is-on .indicator-power .ios-switch {
+      background: #34c759;
+    }
+    .indicator-choice.is-on .indicator-power .ios-switch::after {
+      transform: translateX(20px);
+    }
+    .indicator-choice-hero {
+      margin: 12px 16px 0;
+      padding: 14px 16px;
+      border-radius: 18px;
+      background: rgba(8, 11, 16, 0.38);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+    }
+    .indicator-choice-hero span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .indicator-choice-hero b {
+      display: block;
+      margin-top: 4px;
+      font-size: 34px;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .indicator-choice-hero b.high { color: var(--green); }
+    .indicator-choice-hero b.low { color: var(--red); }
+    .indicator-choice-lag {
+      margin: 8px 18px 0;
+      color: var(--muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .indicator-variants {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 12px 16px 16px;
+    }
+    .indicator-variant {
+      position: relative;
+      display: grid;
+      grid-template-columns: 18px 1fr;
+      column-gap: 8px;
+      align-items: center;
+      padding: 12px;
+      border-radius: 16px;
+      background: rgba(8, 11, 16, 0.34);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+      cursor: pointer;
+    }
+    .indicator-variant input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .indicator-radio {
+      grid-row: 1 / span 3;
       width: 16px;
       height: 16px;
+      border-radius: 999px;
+      border: 2px solid rgba(147, 160, 181, 0.55);
+      box-sizing: border-box;
     }
-    .indicator-toggle-name { flex: 1; min-width: 0; }
-    .indicator-reliability {
+    .indicator-variant:has(input:checked) {
+      border-color: rgba(106, 167, 255, 0.55);
+      background: rgba(106, 167, 255, 0.1);
+    }
+    .indicator-variant:has(input:checked) .indicator-radio {
+      border-color: #6aa7ff;
+      background:
+        radial-gradient(circle, #6aa7ff 0 4px, transparent 5px);
+    }
+    .indicator-choice.mode-reverse .indicator-variant:has(input[value="reverse"]:checked) {
+      border-color: rgba(215, 164, 65, 0.6);
+      background: rgba(215, 164, 65, 0.12);
+    }
+    .indicator-choice.mode-reverse .indicator-variant:has(input[value="reverse"]:checked) .indicator-radio {
+      border-color: #d7a441;
+      background:
+        radial-gradient(circle, #d7a441 0 4px, transparent 5px);
+    }
+    .indicator-variant .label {
       color: var(--muted);
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-      text-align: right;
-    }
-    .indicator-reliability.high { color: var(--green); }
-    .indicator-reliability.low { color: var(--red); }
-    .indicator-reliability-samples {
-      display: block;
       font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .indicator-variant .value {
+      font-size: 18px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .indicator-variant .value.high { color: var(--green); }
+    .indicator-variant .value.low { color: var(--red); }
+    .indicator-variant .sub {
       color: var(--muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .indicator-choice:not(.has-variants) .indicator-choice-lag {
+      margin-bottom: 16px;
     }
     .fee-history-row {
       display: grid;
@@ -338,7 +514,9 @@
       border-right: 1px solid var(--line);
       padding: 12px;
       overflow-y: auto;
-      max-height: calc(100vh - 74px);
+      min-height: 0;
+      height: 100%;
+      max-height: none;
     }
     .panel:last-child { border-right: 0; border-left: 1px solid var(--line); }
     #indicator-registry {
@@ -631,13 +809,51 @@
       border-color: rgba(226, 91, 91, 0.4);
       background: rgba(226, 91, 91, 0.12);
     }
-    .chart-wrap { padding: 16px; }
+    .chart-wrap {
+      padding: 16px;
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .chart-wrap.stats-view {
+      overflow: auto;
+    }
+    .chart-stage {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 180px;
+    }
     canvas {
+      display: block;
       width: 100%;
-      height: 460px;
+      height: 100%;
       background: #121824;
       border: 1px solid var(--line);
       border-radius: 12px;
+      cursor: crosshair;
+    }
+    .chart-tooltip {
+      position: absolute;
+      z-index: 2;
+      min-width: 168px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(147, 160, 181, 0.28);
+      background: rgba(16, 20, 28, 0.94);
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1.4;
+      pointer-events: none;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    }
+    .chart-tooltip[hidden] { display: none; }
+    .chart-tooltip b { display: block; margin-bottom: 4px; }
+    .chart-readout {
+      margin-top: 8px;
+      min-height: 18px;
     }
     .stats {
       display: grid;
@@ -753,6 +969,14 @@
       letter-spacing: -0.04em;
       font-variant-numeric: tabular-nums;
     }
+    .position-lag {
+      margin: -4px 22px 12px;
+      min-height: 18px;
+      color: var(--muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .position-lag.stale { color: #e2c56b; }
     .position-metrics {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -785,6 +1009,12 @@
       font-size: 13px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
+    }
+    .position-metric .sub.fee-split {
+      display: grid;
+      gap: 2px;
+      font-weight: 500;
+      color: var(--muted);
     }
     .position-meta {
       display: grid;
@@ -840,8 +1070,9 @@
       padding: 8px 12px;
     }
     .stat.profit.active { outline: 1px solid var(--blue); }
-    .chart-wrap.stats-view canvas,
-    .chart-wrap.stats-view .legend { display: none; }
+    .chart-wrap.stats-view .chart-stage,
+    .chart-wrap.stats-view .legend,
+    .chart-wrap.stats-view .chart-readout { display: none; }
     .ops-inline {
       border-top: 0;
       padding: 0;
@@ -991,6 +1222,26 @@
       border: 1px solid var(--line);
       border-radius: 14px;
       padding: 18px 18px 16px;
+      z-index: 45;
+    }
+    #indicator-card {
+      z-index: 45;
+    }
+    .indicator-choice {
+      cursor: pointer;
+    }
+    .indicator-help-variant {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(8, 11, 16, 0.28);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+    }
+    .indicator-help-variant h4 {
+      margin-top: 0;
+    }
+    .indicator-help-variant p + p {
+      margin-top: 8px;
     }
     .indicator-card h3 { margin: 0 28px 8px 0; font-size: 18px; }
     .indicator-card h4 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -1062,10 +1313,27 @@
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
     .error { color: var(--red); padding: 16px; }
     @media (max-width: 1100px) {
-      .layout { grid-template-columns: 1fr; }
-      .panel { border: 0; border-bottom: 1px solid var(--line); }
+      html, body {
+        height: auto;
+        overflow: auto;
+        display: block;
+      }
+      .layout {
+        grid-template-columns: 1fr;
+        height: auto;
+        overflow: visible;
+      }
+      .panel {
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        height: auto;
+      }
+      .chart-wrap {
+        height: auto;
+        overflow: visible;
+      }
+      .chart-stage { min-height: 340px; height: 340px; flex: none; }
       .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      canvas { height: 340px; }
       .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-trade { grid-template-columns: 1fr 1fr; }
       .open-row { grid-template-columns: 1fr 1fr; }
@@ -1085,6 +1353,7 @@
         left: 0;
         background: rgba(8, 11, 16, 0.55);
         z-index: 25;
+        overscroll-behavior: none;
       }
       .watch-backdrop[hidden] { display: none; }
       #watchlist {
@@ -1100,8 +1369,32 @@
         border-right: 1px solid rgba(147, 160, 181, 0.18);
         border-bottom: 0;
         box-shadow: 18px 0 48px rgba(0, 0, 0, 0.35);
+        overflow-y: auto;
+        overscroll-behavior: contain;
       }
       body.watch-open #watchlist { transform: none; }
+      #position-card {
+        top: 0;
+        z-index: 70;
+        padding: 12px;
+        overscroll-behavior: none;
+      }
+      #position-card .position-sheet {
+        max-height: calc(100dvh - 24px);
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      html.page-scroll-lock,
+      body.page-scroll-lock {
+        overflow: hidden;
+        height: 100dvh;
+      }
+      body.page-scroll-lock {
+        position: fixed;
+        left: 0;
+        right: 0;
+        width: 100%;
+      }
     }
   </style>
 </head>
@@ -1121,14 +1414,26 @@
       </button>
       <div>
         <h1>Дашборд фильтров плана</h1>
-        <div class="header-selected" id="header-selected">NVDA</div>
+        <div class="header-selected" id="header-selected">Все</div>
         <div class="muted" id="status">Загрузка рынка...</div>
       </div>
     </div>
     <div class="header-actions">
-      <button id="pwa-install" type="button" hidden>На экран</button>
-      <button id="walt-connect" type="button">Подключить Walt</button>
-      <button id="refresh" type="button">Обновить</button>
+      <button class="icon-btn" id="pwa-install" type="button" title="На экран" aria-label="На экран" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41V15z"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="walt-connect" type="button" title="Подключить Walt" aria-label="Подключить Walt">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="refresh" type="button" title="Обновить" aria-label="Обновить">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+        </svg>
+      </button>
       <button class="icon-btn" id="settings-open" type="button" title="Настройки" aria-label="Настройки">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.83 14.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.23.4.32.64.22l2.39-.96c.5.39 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .44-.18.49-.42l.36-2.54c.59-.24 1.13-.55 1.63-.94l2.39.96c.24.1.51 0 .64-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
@@ -1139,9 +1444,9 @@
   <div class="watch-backdrop" id="watch-backdrop" hidden></div>
   <div class="layout">
     <aside class="panel" id="watchlist"></aside>
-    <main class="chart-wrap">
+    <main class="chart-wrap stats-view">
       <div id="error" class="error" hidden></div>
-      <div class="trade-bar" id="trade-bar">
+      <div class="trade-bar" id="trade-bar" hidden>
         <div class="muted" id="walt-status">Walt не подключён.</div>
         <button id="trade-long" class="long" type="button">Открыть лонг</button>
         <button id="trade-short" class="short" type="button">Открыть шорт</button>
@@ -1149,20 +1454,22 @@
       </div>
       <div class="stats" id="stats"></div>
       <div class="open-list" id="open-list" hidden></div>
-      <section class="fee-ledger" id="fee-ledger">
-        <h2>Сверка комиссии</h2>
-        <div class="muted" id="fee-ledger-summary">Сделки ещё не записаны в базу.</div>
-        <div id="fee-ledger-rows"></div>
-      </section>
-      <canvas id="chart" width="1100" height="460"></canvas>
+      <div class="fee-ledger-bar">
+        <button id="fee-ledger-open" type="button">Сверка комиссии</button>
+      </div>
+      <div class="chart-stage" id="chart-stage">
+        <canvas id="chart" width="1100" height="460"></canvas>
+        <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+      </div>
       <div class="legend">
         <span><i class="swatch" style="background:#3dbe7a"></i>рост</span>
         <span><i class="swatch" style="background:#e25b5b"></i>падение</span>
         <span><i class="swatch" style="background:#f0c14b"></i>SMA6</span>
         <span><i class="swatch" style="background:#7d8cff"></i>SMA18</span>
-        <span>последняя свеча ещё формируется</span>
+        <span>наведите или нажмите на свечу</span>
       </div>
-      <section class="ops-panel ops-inline" id="ops-stats" hidden>
+      <div class="muted chart-readout" id="chart-readout">Свеча не выбрана.</div>
+      <section class="ops-panel ops-inline" id="ops-stats">
         <h2 id="ops-title">Статистика операций</h2>
         <div class="muted" id="ops-period">Статистика ещё не собрана.</div>
         <div class="ops-grid" id="ops-totals"></div>
@@ -1172,11 +1479,23 @@
     <aside class="panel" id="indicator-registry">
       <div class="registry-head">
         <span class="watch-kicker">Индикаторы</span>
-        <h2 id="asset-title">Фильтры</h2>
+        <h2 id="asset-title">Все</h2>
       </div>
       <div class="muted" id="decision"></div>
       <div class="tree" id="tree"></div>
       <div class="muted" id="notes"></div>
+    </aside>
+  </div>
+  <div class="stack-backdrop" id="ledger-stack" hidden>
+    <aside class="stack-panel wide" role="dialog" aria-modal="true" aria-labelledby="ledger-title">
+      <div class="stack-head">
+        <h2 id="ledger-title">Сверка комиссии</h2>
+        <button id="ledger-close" type="button">Закрыть</button>
+      </div>
+      <section class="fee-ledger" id="fee-ledger">
+        <div class="muted" id="fee-ledger-summary">Сверка ещё не рассчитана.</div>
+        <div id="fee-ledger-rows"></div>
+      </section>
     </aside>
   </div>
   <div class="stack-backdrop" id="settings-stack" hidden>
@@ -1197,7 +1516,7 @@
       <div class="fee-history" id="fee-history"></div>
       <section class="indicator-settings">
         <h3>Индикаторы</h3>
-        <div class="muted">Выключенный индикатор не голосует и не входит в сборку лонга или шорта. Надёжность — доля совпадений голоса с ходом цены за следующие 24 часа. Если индикатор запретил обе стороны, совпадением считается ход не меньше стопа. У объёма истории нет.</div>
+        <div class="muted">Выключенный индикатор не голосует. Нажмите на карточку, чтобы открыть расшифровку: что это и как считается. Если у индикатора есть варианты, они выбираются радиокнопками внутри карточки.</div>
         <div id="indicator-settings"></div>
       </section>
     </aside>
@@ -1260,6 +1579,7 @@
         <span>Доход после комиссии</span>
         <b id="position-card-net"></b>
       </div>
+      <div class="position-lag" id="position-card-lag"></div>
       <div class="position-metrics" id="position-card-decision"></div>
       <div class="position-meta" id="position-card-meta"></div>
     </div>
@@ -1279,14 +1599,19 @@
       <button class="card-close" id="indicator-card-close" type="button">Закрыть</button>
       <h3 id="indicator-card-title"></h3>
       <div class="muted" id="indicator-card-group"></div>
-      <h4>Сейчас на графике</h4>
-      <p id="indicator-card-now"></p>
+      <div id="indicator-card-now-block">
+        <h4>Сейчас на графике</h4>
+        <p id="indicator-card-now"></p>
+      </div>
       <h4>Что измеряет</h4>
       <p id="indicator-card-measures"></p>
       <h4>Когда голос за лонг</h4>
       <p id="indicator-card-long"></p>
       <h4>Когда голос за шорт</h4>
       <p id="indicator-card-short"></p>
+      <div id="indicator-card-variants"></div>
+      <h4>Как считается надёжность</h4>
+      <p id="indicator-card-reliability"></p>
       <h4>Где фильтр чаще ошибается</h4>
       <p id="indicator-card-weak"></p>
       <h4>Рамки TP/SL</h4>
@@ -1299,6 +1624,7 @@
     const openListEl = document.getElementById("open-list");
     const feeLedgerSummaryEl = document.getElementById("fee-ledger-summary");
     const feeLedgerRowsEl = document.getElementById("fee-ledger-rows");
+    const ledgerStackEl = document.getElementById("ledger-stack");
     let ledger = null;
     const treeEl = document.getElementById("tree");
     const notesEl = document.getElementById("notes");
@@ -1313,6 +1639,7 @@
     const feePercentEl = document.getElementById("fee-percent");
     const feeHistoryEl = document.getElementById("fee-history");
     const indicatorSettingsEl = document.getElementById("indicator-settings");
+    let indicatorSettingsRows = [];
     const feeFormEl = document.getElementById("fee-form");
     const settingsStackEl = document.getElementById("settings-stack");
     const headerSelectedEl = document.getElementById("header-selected");
@@ -1342,6 +1669,9 @@
     const decisionEl = document.getElementById("decision");
     const canvas = document.getElementById("chart");
     const ctx = canvas.getContext("2d");
+    const chartStageEl = document.getElementById("chart-stage");
+    const chartTooltipEl = document.getElementById("chart-tooltip");
+    const chartReadoutEl = document.getElementById("chart-readout");
     const positionCardEl = document.getElementById("position-card");
     const positionSheetEl = document.getElementById("position-sheet");
     const positionCardTitleEl = document.getElementById("position-card-title");
@@ -1349,10 +1679,20 @@
     const positionCardStatusEl = document.getElementById("position-card-status");
     const positionCardLeverageEl = document.getElementById("position-card-leverage");
     const positionCardNetEl = document.getElementById("position-card-net");
+    const positionCardLagEl = document.getElementById("position-card-lag");
     const positionCardDecisionEl = document.getElementById("position-card-decision");
     const positionCardMetaEl = document.getElementById("position-card-meta");
     const positionCardTradeCloseEl = document.getElementById("position-card-trade-close");
     let openPositionSymbol = "";
+    let positionCardDataAtUnix = null;
+    let positionCardClockOffset = 0;
+    let positionCardLagTimer = 0;
+    let positionCardRefreshTimer = 0;
+    let positionCardFetchSeq = 0;
+    let positionCardShown = null;
+    let positionCardDisplayStamp = "";
+    const POSITION_CARD_REFRESH_MS = 15000;
+    const POSITION_COUNTER_MS = 720;
     const pwaHelpEl = document.getElementById("pwa-help");
     const pwaHelpTextEl = document.getElementById("pwa-help-text");
     const pwaHelpExtraEl = document.getElementById("pwa-help-extra");
@@ -1362,21 +1702,28 @@
     const indicatorCardTitleEl = document.getElementById("indicator-card-title");
     const indicatorCardGroupEl = document.getElementById("indicator-card-group");
     const indicatorCardNowEl = document.getElementById("indicator-card-now");
+    const indicatorCardNowBlockEl = document.getElementById("indicator-card-now-block");
     const indicatorCardMeasuresEl = document.getElementById("indicator-card-measures");
     const indicatorCardLongEl = document.getElementById("indicator-card-long");
     const indicatorCardShortEl = document.getElementById("indicator-card-short");
+    const indicatorCardVariantsEl = document.getElementById("indicator-card-variants");
+    const indicatorCardReliabilityEl = document.getElementById("indicator-card-reliability");
     const indicatorCardWeakEl = document.getElementById("indicator-card-weak");
     const indicatorCardTpSlEl = document.getElementById("indicator-card-tpsl");
     let currentSymbol = "NVDA";
     let currentAsset = null;
-    let viewMode = "chart";
+    let viewMode = "all-stats";
     let tradeStats = null;
     let openIndicatorName = "";
     let waltStatus = { connected: false, can_trade: false, balance_usdt: null, issues: [] };
     let pendingPreviewId = "";
     let tradeBusy = false;
+    let chartView = null;
+    let chartHoverIndex = null;
+    let chartSelectedIndex = null;
     const overlayStack = [];
     let overlayHistoryIgnore = 0;
+    let pageScrollLockY = 0;
     const screenStack = [];
     let screenHistoryLocked = false;
     const INDICATOR_HELP = {
@@ -1470,6 +1817,48 @@
         tpSlMark: "нет",
         tpSlNote: "Объём влияет на исполнение стопа. Уровни тейка и стопа он не задаёт.",
       },
+    };
+    const INDICATOR_VARIANT_HELP = {
+      "SMA6 / SMA18": {
+        direct: {
+          title: "Прямой",
+          longRule: "Лонг разрешён, если цена выше SMA6 и SMA6 не ниже SMA18.",
+          shortRule: "Шорт разрешён, если цена ниже SMA6 и SMA6 не выше SMA18. Если цена между средними или средние спорят, вход пропускается.",
+          reliability: "Надёжность прямого варианта: если фильтр дал только лонг, совпадением считается рост цены за следующие 24 часа. Если дал только шорт — падение. Если пропустил обе стороны, совпадением считается ход не меньше стопа актива.",
+        },
+        reverse: {
+          title: "Наоборот",
+          longRule: "Лонг разрешён, если цена ниже SMA6 и SMA6 не выше SMA18.",
+          shortRule: "Шорт разрешён, если цена выше SMA6 и SMA6 не ниже SMA18. Если цена между средними или средние спорят, вход пропускается.",
+          reliability: "Надёжность варианта наоборот считается той же историей, но лонг и шорт меняются местами. Пропуск при споре средних остаётся пропуском и в процент входит так же: ход не меньше стопа.",
+        },
+      },
+      "Календарь": {
+        direct: {
+          title: "Прямой",
+          longRule: "Лонг разрешён, если сейчас нет календарного запрета. За 30 минут до события и 30 минут после него новые входы не открываются.",
+          shortRule: "Шорт использует тот же календарный запрет. Для акций и индексов дополнительно закрыты выходные, 1 января и первые полчаса американской сессии.",
+          reliability: "Календарь не выбирает сторону. В процент входят только моменты запрета: совпадением считается ход цены за 24 часа не меньше стопа актива.",
+        },
+        reverse: {
+          title: "Наоборот",
+          longRule: "Лонг разрешён только во время календарного запрета: выходные и 1 января для акций и индексов, первые 30 минут после открытия США, окна событий.",
+          shortRule: "Шорт использует тот же обратный запрет. В обычное время календарь вход закрывает.",
+          reliability: "В обратном варианте запретом становится обычное время. В процент входят эти обычные окна: совпадением снова считается ход за 24 часа не меньше стопа актива.",
+        },
+      },
+    };
+    const INDICATOR_RELIABILITY_HELP = {
+      "4ч свеча актива": "После каждой закрытой 4-часовой свечи смотрится цена через 6 свечей, примерно через 24 часа. Голос за лонг совпал, если цена выросла. Голос за шорт совпал, если цена упала. Процент — доля таких совпадений.",
+      "SMA6 / SMA18": "После каждой закрытой 4-часовой свечи смотрится цена через 6 свечей, примерно через 24 часа. Процент считается отдельно для прямого голоса и для голоса наоборот.",
+      "Три 4ч свечи": "После каждой закрытой 4-часовой свечи смотрится цена через 6 свечей. Голос за лонг совпал при росте, голос за шорт — при падении. Если фильтр не дал сторону, проверка в процент не входит.",
+      "Фильтр рынка": "Процент считается только там, где фильтр разрешил одну сторону. Совпадение — ход актива в эту сторону за следующие 24 часа. Если фильтр голосует за обе стороны, проверка пропускается.",
+      "Не догонять ход": "Процент считается только там, где фильтр запретил одну сторону после уже пройденного тейка. Совпадение — ход актива в разрешённую сторону за следующие 24 часа.",
+      "Диапазон vs стоп": "Фильтр либо разрешает обе стороны, либо запрещает обе. В процент входят только запреты: совпадением считается ход за 24 часа не меньше стопа актива.",
+      "Край диапазона": "Процент считается только там, где фильтр разрешил одну сторону. Совпадение — ход актива в эту сторону за следующие 24 часа.",
+      "Фандинг": "Процент считается только там, где фильтр запретил дорогую сторону. Совпадение — ход актива в разрешённую сторону за следующие 24 часа. Если ставки нет, проверка не входит.",
+      "Объём контракта": "Истории суточного оборота нет, поэтому процент надёжности не считается.",
+      "Календарь": "Календарь не выбирает сторону. Процент считается отдельно для прямого запрета и для запрета наоборот.",
     };
     let watchItems = [];
     const WATCH_GROUPS_KEY = "futures.dashboard.openWatchGroups";
@@ -1616,8 +2005,13 @@
       return voteTallyHtml(group);
     }
 
+    function indicatorIsInverted(name) {
+      const item = indicatorSettingsRows.find((row) => row.name === name);
+      return Boolean(item && item.inverted);
+    }
+
     function indicatorHelp(name) {
-      return INDICATOR_HELP[name] || {
+      const help = INDICATOR_HELP[name] || {
         summary: "Описание этого фильтра ещё не записано.",
         measures: "Описание этого фильтра ещё не записано.",
         longRule: "Правило лонга ещё не записано.",
@@ -1626,6 +2020,24 @@
         tpSlMark: "нет",
         tpSlNote: "Рамки TP/SL для этого фильтра ещё не записаны.",
       };
+      if (!indicatorIsInverted(name)) return help;
+      if (name === "SMA6 / SMA18") {
+        return {
+          ...help,
+          summary: "Голос SMA6 / SMA18 наоборот: трендовый фильтр читается как контртренд.",
+          longRule: "Лонг разрешён, если цена ниже SMA6 и SMA6 не выше SMA18.",
+          shortRule: "Шорт разрешён, если цена выше SMA6 и SMA6 не ниже SMA18. Если цена между средними или средние спорят, вход пропускается.",
+        };
+      }
+      if (name === "Календарь") {
+        return {
+          ...help,
+          summary: "Календарный запрет наоборот: вход только в окна, которые прямой фильтр закрывает.",
+          longRule: "Лонг разрешён только во время календарного запрета: выходные и 1 января для акций и индексов, первые 30 минут после открытия США, окна событий.",
+          shortRule: "Шорт использует тот же обратный запрет. В обычное время календарь вход закрывает.",
+        };
+      }
+      return help;
     }
 
     function tpSlMarkClass(mark) {
@@ -1643,23 +2055,64 @@
       hideOverlay("indicator", false);
     }
 
-    function openIndicatorCard(name) {
-      if (!currentAsset) return;
-      const row = (currentAsset.checks || []).find((item) => item.name === name);
-      if (!row) return;
-      const help = indicatorHelp(name);
+    function indicatorVariantHelpHtml(name) {
+      const variants = INDICATOR_VARIANT_HELP[name];
+      if (!variants) return "";
+      return ["direct", "reverse"].map((mode) => {
+        const item = variants[mode];
+        return `
+          <div class="indicator-help-variant">
+            <h4>Вариант: ${escapeHtml(item.title)}</h4>
+            <p>${escapeHtml(item.longRule)}</p>
+            <p>${escapeHtml(item.shortRule)}</p>
+            <p>${escapeHtml(item.reliability)}</p>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function fillIndicatorHelp(name, row) {
+      const help = INDICATOR_HELP[name] || {
+        summary: "Описание этого фильтра ещё не записано.",
+        measures: "Описание этого фильтра ещё не записано.",
+        longRule: "Правило лонга ещё не записано.",
+        shortRule: "Правило шорта ещё не записано.",
+        weak: "Слабое место ещё не записано.",
+        tpSlMark: "нет",
+        tpSlNote: "Рамки TP/SL для этого фильтра ещё не записаны.",
+      };
+      const settingsRow = indicatorSettingsRows.find((item) => item.name === name);
       openIndicatorName = name;
-      indicatorCardTitleEl.textContent = row.name;
-      indicatorCardGroupEl.textContent = row.group || "";
-      indicatorCardNowEl.textContent = `${indicatorVoteText(row)}. ${row.detail}`;
+      indicatorCardTitleEl.textContent = name;
+      indicatorCardGroupEl.textContent = (row && row.group) || (settingsRow && settingsRow.group) || "";
+      if (row) {
+        indicatorCardNowBlockEl.hidden = false;
+        indicatorCardNowEl.textContent = `${indicatorVoteText(row)}. ${row.detail}`;
+      } else {
+        indicatorCardNowBlockEl.hidden = true;
+        indicatorCardNowEl.textContent = "";
+      }
       indicatorCardMeasuresEl.textContent = help.measures;
       indicatorCardLongEl.textContent = help.longRule;
       indicatorCardShortEl.textContent = help.shortRule;
+      indicatorCardVariantsEl.innerHTML = indicatorVariantHelpHtml(name);
+      indicatorCardReliabilityEl.textContent = INDICATOR_RELIABILITY_HELP[name] || "Правило расчёта надёжности ещё не записано.";
       indicatorCardWeakEl.textContent = help.weak;
       indicatorCardTpSlEl.innerHTML = `${tpSlMarkHtml(help)} ${help.tpSlNote || ""}`;
       const wasOpen = !indicatorCardEl.hidden;
       indicatorCardEl.hidden = false;
       if (!wasOpen) rememberOverlayOpen("indicator");
+    }
+
+    function openIndicatorCard(name) {
+      if (!currentAsset) return;
+      const row = (currentAsset.checks || []).find((item) => item.name === name);
+      if (!row) return;
+      fillIndicatorHelp(name, row);
+    }
+
+    function openSettingsIndicatorHelp(name) {
+      fillIndicatorHelp(name, null);
     }
 
     function renderLeaf(row) {
@@ -1855,17 +2308,46 @@
       return "";
     }
 
-    function positionMetricHtml(label, value, cls, sub, subCls) {
-      const subHtml = sub ? `<span class="sub ${subCls || ""}">${sub}</span>` : "";
+    function positionMetricHtml(label, value, cls, sub, subCls, valueKey, subKey) {
+      const valueAttr = valueKey ? ` data-counter="${valueKey}"` : "";
+      const subAttr = subKey ? ` data-counter="${subKey}"` : "";
+      const subHtml = sub ? `<span class="sub ${subCls || ""}"${subAttr}>${sub}</span>` : "";
       return `<div class="position-metric">
         <span class="label">${label}</span>
-        <b class="value ${cls || ""}">${value}</b>
+        <b class="value ${cls || ""}"${valueAttr}>${value}</b>
         ${subHtml}
       </div>`;
     }
 
-    function positionMetaRow(label, value) {
-      return `<div class="position-meta-row"><span>${label}</span><b>${value}</b></div>`;
+    function feeMoney(value) {
+      if (value === null || value === undefined || value === "") return "н/д";
+      const number = Number(value);
+      if (Number.isNaN(number)) return "н/д";
+      return `${number.toFixed(2)} $`;
+    }
+
+    function commissionTotal(position) {
+      const paid = Number(position.open_fee_quote);
+      const remaining = Number(position.close_fee_quote);
+      if (!Number.isFinite(paid) || !Number.isFinite(remaining)) return null;
+      return paid + remaining;
+    }
+
+    function commissionMetricHtml(position) {
+      const total = commissionTotal(position);
+      const sub = total === null
+        ? ""
+        : `<span>уплачено ${feeMoney(position.open_fee_quote)}</span><span>ещё будет ${feeMoney(position.close_fee_quote)}</span>`;
+      return `<div class="position-metric">
+        <span class="label">Комиссия</span>
+        <b class="value" data-counter="feeTotal">${total === null ? "н/д" : feeMoney(total)}</b>
+        ${sub ? `<span class="sub fee-split"><span data-counter="feeOpen">уплачено ${feeMoney(position.open_fee_quote)}</span><span data-counter="feeClose">ещё будет ${feeMoney(position.close_fee_quote)}</span></span>` : ""}
+      </div>`;
+    }
+
+    function positionMetaRow(label, value, counterKey) {
+      const attr = counterKey ? ` data-counter="${counterKey}"` : "";
+      return `<div class="position-meta-row"><span>${label}</span><b${attr}>${value}</b></div>`;
     }
 
     function levelPctFromEntry(position, level) {
@@ -1885,43 +2367,331 @@
     }
 
     function closePositionCard() {
+      stopPositionCardLive();
       openPositionSymbol = "";
       hideOverlay("position", false);
     }
 
-    function openPositionCard(symbol) {
+    function stopPositionCardLive() {
+      positionCardFetchSeq += 1;
+      positionCardDataAtUnix = null;
+      positionCardShown = null;
+      positionCardDisplayStamp = "";
+      if (positionCardLagTimer) {
+        clearInterval(positionCardLagTimer);
+        positionCardLagTimer = 0;
+      }
+      if (positionCardRefreshTimer) {
+        clearTimeout(positionCardRefreshTimer);
+        positionCardRefreshTimer = 0;
+      }
+    }
+
+    function positionNowUnix() {
+      return Date.now() / 1000 + positionCardClockOffset;
+    }
+
+    function positionLagSeconds() {
+      if (positionCardDataAtUnix === null) return null;
+      const lag = Math.floor(positionNowUnix() - positionCardDataAtUnix);
+      return lag < 0 ? 0 : lag;
+    }
+
+    function renderPositionLag() {
+      if (!positionCardLagEl) return;
+      const lag = positionLagSeconds();
+      positionCardLagEl.classList.toggle("stale", lag !== null && lag >= 60);
+      if (lag === null) {
+        positionCardLagEl.textContent = "Время среза неизвестно.";
+        return;
+      }
+      positionCardLagEl.textContent = `Данные отстают на ${lag} с`;
+    }
+
+    function startPositionLagTicker() {
+      if (positionCardLagTimer) return;
+      renderPositionLag();
+      positionCardLagTimer = setInterval(renderPositionLag, 1000);
+    }
+
+    function schedulePositionCardRefresh() {
+      if (positionCardRefreshTimer) clearTimeout(positionCardRefreshTimer);
+      positionCardRefreshTimer = setTimeout(() => {
+        positionCardRefreshTimer = 0;
+        if (positionCardEl.hidden || openPositionSymbol === "") return;
+        refreshPositionCardData(openPositionSymbol).catch((error) => setError(error.message));
+      }, POSITION_CARD_REFRESH_MS);
+    }
+
+    function positionNumberMap(position) {
+      const levels = closeLevels(position.auto_close);
+      return {
+        net: Number(position.pnl_after_fee),
+        price: Number(position.mark_price),
+        growth: Number(position.growth_pct),
+        pnl: Number(position.pnl_quote),
+        breakEven: Number(position.break_even_price),
+        gap: breakEvenGap(position),
+        feeTotal: commissionTotal(position),
+        feeOpen: Number(position.open_fee_quote),
+        feeClose: Number(position.close_fee_quote),
+        size: Number(position.value_base),
+        margin: Number(position.margin_quote),
+        liquidation: Number(position.liquidation_price),
+        funding: Number(position.funding_paid_quote),
+        takeProfit: Number(levels.takeProfit),
+        stopLoss: Number(levels.stopLoss),
+      };
+    }
+
+    function formatCounterValue(key, value, position) {
+      if (!Number.isFinite(value)) {
+        if (key === "net" || key === "pnl") return "н/д";
+        if (key === "growth") return "н/д";
+        if (key === "feeTotal" || key === "feeOpen" || key === "feeClose") return "н/д";
+        if (key === "gap") return "";
+        return "—";
+      }
+      if (key === "net" || key === "pnl") return signedMoney(value);
+      if (key === "growth") {
+        const sign = value > 0 ? "+" : "";
+        return `${sign}${value.toFixed(2)}%`;
+      }
+      if (key === "price" || key === "breakEven" || key === "liquidation") return fmt(value, 5);
+      if (key === "gap") {
+        const distance = fmt(Math.abs(value), 5);
+        if (value > 0) return `опережаем на ${distance}`;
+        if (value < 0) return `отстаем на ${distance}`;
+        return "на уровне безубыточности";
+      }
+      if (key === "feeTotal") return feeMoney(value);
+      if (key === "feeOpen") return `уплачено ${feeMoney(value)}`;
+      if (key === "feeClose") return `ещё будет ${feeMoney(value)}`;
+      if (key === "size") return String(value);
+      if (key === "margin") return `${value} USDT`;
+      if (key === "funding") return String(value);
+      if (key === "takeProfit" || key === "stopLoss") {
+        return levelText(position, value);
+      }
+      return String(value);
+    }
+
+    function positionDisplayStamp(position) {
+      const map = positionNumberMap(position);
+      const keys = [
+        "net",
+        "price",
+        "growth",
+        "pnl",
+        "breakEven",
+        "gap",
+        "feeTotal",
+        "feeOpen",
+        "feeClose",
+        "size",
+        "margin",
+        "liquidation",
+        "funding",
+        "takeProfit",
+        "stopLoss",
+      ];
+      const formatted = keys.map((key) => `${key}:${formatCounterValue(key, map[key], position)}`);
+      return [
+        position.symbol,
+        position.side,
+        position.status || "",
+        position.leverage || "",
+        breakEvenLabel(position),
+        ...formatted,
+      ].join("|");
+    }
+
+    function prefersReducedMotion() {
+      return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+
+    function animateCounter(el, fromValue, toValue, key, position) {
+      if (!el) return;
+      if (
+        prefersReducedMotion()
+        || !Number.isFinite(fromValue)
+        || !Number.isFinite(toValue)
+        || fromValue === toValue
+      ) {
+        el.textContent = formatCounterValue(key, toValue, position);
+        return;
+      }
+      const started = performance.now();
+      const from = fromValue;
+      const delta = toValue - fromValue;
+      el.textContent = formatCounterValue(key, from, position);
+      function frame(now) {
+        if (positionCardEl.hidden) return;
+        const t = Math.min(1, (now - started) / POSITION_COUNTER_MS);
+        const eased = 1 - Math.pow(1 - t, 3);
+        el.textContent = formatCounterValue(key, from + delta * eased, position);
+        if (t < 1) requestAnimationFrame(frame);
+        else el.textContent = formatCounterValue(key, toValue, position);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    function rememberPositionCardView(position) {
+      positionCardShown = positionNumberMap(position);
+      positionCardDisplayStamp = positionDisplayStamp(position);
+    }
+
+    function patchPositionCard(position, animate) {
+      const previous = positionCardShown;
+      const next = positionNumberMap(position);
+      positionCardNetEl.className = netPnlClass(position);
+      const growthEl = positionSheetEl.querySelector('[data-counter="growth"]');
+      const pnlEl = positionSheetEl.querySelector('[data-counter="pnl"]');
+      const gapEl = positionSheetEl.querySelector('[data-counter="gap"]');
+      if (growthEl) growthEl.className = `value ${growthClass(position)}`;
+      if (pnlEl) pnlEl.className = `sub ${moneyTone(position.pnl_quote)}`;
+      if (gapEl) gapEl.className = `sub ${breakEvenGapClass(position)}`;
+      const nodes = positionSheetEl.querySelectorAll("[data-counter]");
+      nodes.forEach((node) => {
+        const key = node.getAttribute("data-counter");
+        if (!key) return;
+        const toValue = next[key];
+        const fromValue = previous ? previous[key] : toValue;
+        const nextText = formatCounterValue(key, toValue, position);
+        if (node.textContent === nextText) return;
+        if (animate && previous) animateCounter(node, fromValue, toValue, key, position);
+        else node.textContent = nextText;
+      });
+      const nextNet = netPnlText(position);
+      if (positionCardNetEl.textContent !== nextNet) {
+        if (animate && previous && Number.isFinite(previous.net) && Number.isFinite(next.net)) {
+          animateCounter(positionCardNetEl, previous.net, next.net, "net", position);
+        } else {
+          positionCardNetEl.textContent = nextNet;
+        }
+      }
+      rememberPositionCardView(position);
+    }
+
+    function fillPositionCard(symbol, animate) {
       const item = watchItems.find((entry) => entry.symbol === symbol);
-      if (!item || !item.position) return;
+      if (!item || !item.position) return false;
       const position = item.position;
+      openPositionSymbol = symbol;
+      if (position.data_at_unix !== null && position.data_at_unix !== undefined) {
+        positionCardDataAtUnix = Number(position.data_at_unix);
+      }
+      const nextStamp = positionDisplayStamp(position);
+      const alreadyDrawn = positionCardDisplayStamp !== "" && !positionCardEl.hidden;
+      if (alreadyDrawn && nextStamp === positionCardDisplayStamp) {
+        renderPositionLag();
+        return true;
+      }
+      if (alreadyDrawn && positionSheetEl.querySelector("[data-counter='price']")) {
+        const sideText = position.side === "short" ? "шорт" : "лонг";
+        positionCardSideEl.textContent = sideText;
+        positionCardSideEl.className = `position-pill ${position.side}`;
+        positionCardStatusEl.textContent = positionStatusText(position.status);
+        positionCardLeverageEl.textContent = position.leverage ? `${position.leverage}×` : "плечо н/д";
+        patchPositionCard(position, Boolean(animate));
+        renderPositionCloseButton(position.symbol);
+        renderPositionLag();
+        return true;
+      }
       const sideText = position.side === "short" ? "шорт" : "лонг";
       const levels = closeLevels(position.auto_close);
-      openPositionSymbol = symbol;
       positionSheetEl.className = `indicator-card position-sheet side-${position.side}`;
       positionCardTitleEl.textContent = position.symbol;
       positionCardSideEl.textContent = sideText;
       positionCardSideEl.className = `position-pill ${position.side}`;
       positionCardStatusEl.textContent = positionStatusText(position.status);
       positionCardLeverageEl.textContent = position.leverage ? `${position.leverage}×` : "плечо н/д";
-      positionCardNetEl.textContent = netPnlText(position);
       positionCardNetEl.className = netPnlClass(position);
+      positionCardNetEl.textContent = netPnlText(position);
       positionCardDecisionEl.innerHTML = [
-        positionMetricHtml("Текущая цена", fmt(position.mark_price, 5), "", "", ""),
-        positionMetricHtml("Прирост", growthText(position), growthClass(position), signedMoney(position.pnl_quote), moneyTone(position.pnl_quote)),
-        positionMetricHtml(breakEvenLabel(position), fmt(position.break_even_price, 5), "", breakEvenGapText(position), breakEvenGapClass(position)),
-        positionMetricHtml("Вход", fmt(position.avg_entry_price, 5), "", "", ""),
+        positionMetricHtml("Текущая цена", fmt(position.mark_price, 5), "", "", "", "price", ""),
+        positionMetricHtml("Прирост", growthText(position), growthClass(position), signedMoney(position.pnl_quote), moneyTone(position.pnl_quote), "growth", "pnl"),
+        positionMetricHtml(breakEvenLabel(position), fmt(position.break_even_price, 5), "", breakEvenGapText(position), breakEvenGapClass(position), "breakEven", "gap"),
+        commissionMetricHtml(position),
       ].join("");
       positionCardMetaEl.innerHTML = [
-        positionMetaRow("Размер", position.value_base || "нет"),
-        positionMetaRow("Маржа", position.margin_quote ? `${position.margin_quote} USDT` : "нет"),
-        positionMetaRow("Ликвидация", fmt(position.liquidation_price, 5)),
-        positionMetaRow("Фандинг", position.funding_paid_quote || "нет"),
-        positionMetaRow("Тейк", levelText(position, levels.takeProfit)),
-        positionMetaRow("Стоп", levelText(position, levels.stopLoss)),
+        positionMetaRow("Размер", position.value_base || "нет", "size"),
+        positionMetaRow("Маржа", position.margin_quote ? `${position.margin_quote} USDT` : "нет", "margin"),
+        positionMetaRow("Ликвидация", fmt(position.liquidation_price, 5), "liquidation"),
+        positionMetaRow("Фандинг", position.funding_paid_quote || "нет", "funding"),
+        positionMetaRow("Тейк", levelText(position, levels.takeProfit), levels.takeProfit ? "takeProfit" : ""),
+        positionMetaRow("Стоп", levelText(position, levels.stopLoss), levels.stopLoss ? "stopLoss" : ""),
       ].join("");
+      rememberPositionCardView(position);
       renderPositionCloseButton(position.symbol);
+      renderPositionLag();
+      return true;
+    }
+
+    function openPositionCard(symbol) {
+      const item = watchItems.find((entry) => entry.symbol === symbol);
+      if (!item || !item.position) return;
+      const switching = openPositionSymbol !== "" && openPositionSymbol !== symbol;
+      if (switching) stopPositionCardLive();
       const wasOpen = !positionCardEl.hidden;
+      if (!fillPositionCard(symbol, false)) return;
       positionCardEl.hidden = false;
       if (!wasOpen) rememberOverlayOpen("position");
+      startPositionLagTicker();
+      refreshPositionCardData(symbol).catch((error) => setError(error.message));
+    }
+
+    function watchlistPositionStamp(item) {
+      if (!item) return "";
+      const position = item.position;
+      if (!position || !position.side) return `${item.symbol}|${fmt(item.last_price, 5)}|none`;
+      return [
+        item.symbol,
+        fmt(item.last_price, 5),
+        position.side,
+        netPnlText(position),
+        signedMoney(position.pnl_quote),
+      ].join("|");
+    }
+
+    async function refreshPositionCardData(symbol) {
+      const seq = positionCardFetchSeq + 1;
+      positionCardFetchSeq = seq;
+      try {
+        const response = await fetch(`/api/position?symbol=${encodeURIComponent(symbol)}`);
+        const payload = await response.json();
+        if (seq !== positionCardFetchSeq || openPositionSymbol !== symbol || positionCardEl.hidden) return;
+        if (!response.ok) throw new Error(payload.error || "Ошибка обновления позиции");
+        if (typeof payload.server_time_unix === "number") {
+          positionCardClockOffset = payload.server_time_unix - Date.now() / 1000;
+        }
+        const item = watchItems.find((entry) => entry.symbol === symbol);
+        const previousListStamp = watchlistPositionStamp(item);
+        if (!payload.position) {
+          closePositionCard();
+          if (item) item.position = null;
+          renderWatchlist();
+          return;
+        }
+        if (item) {
+          item.position = payload.position;
+          if (payload.last_price !== null && payload.last_price !== undefined) {
+            item.last_price = payload.last_price;
+          }
+        }
+        if (payload.data_at_unix !== null && payload.data_at_unix !== undefined) {
+          positionCardDataAtUnix = Number(payload.data_at_unix);
+        }
+        fillPositionCard(symbol, true);
+        if (watchlistPositionStamp(item) !== previousListStamp) renderWatchlist();
+        schedulePositionCardRefresh();
+      } catch (error) {
+        if (seq === positionCardFetchSeq) {
+          renderPositionLag();
+          schedulePositionCardRefresh();
+        }
+        throw error;
+      }
     }
 
     function renderPositionCloseButton(symbol) {
@@ -1948,7 +2718,7 @@
         closePositionCard();
         return;
       }
-      openPositionCard(openPositionSymbol);
+      fillPositionCard(openPositionSymbol, true);
     }
 
     function watchItemHtml(item) {
@@ -2223,7 +2993,7 @@
 
     function topOpenOverlay() {
       if (overlayStack.length) return overlayStack[overlayStack.length - 1];
-      const order = ["trade", "pwa", "indicator", "position", "risk", "settings", "watch"];
+      const order = ["trade", "pwa", "indicator", "position", "risk", "ledger", "settings", "watch"];
       for (const id of order) {
         if (overlayIsOpen(id)) return id;
       }
@@ -2237,10 +3007,35 @@
     function updateBackButton() {
       headerBackEl.hidden = !canGoBack();
       syncHeaderOffset();
+      syncPageScrollLock();
     }
 
     function isAdaptiveLayout() {
       return window.matchMedia("(max-width: 1100px)").matches;
+    }
+
+    function pageScrollShouldLock() {
+      return isAdaptiveLayout() && (
+        document.body.classList.contains("watch-open") || !positionCardEl.hidden
+      );
+    }
+
+    function syncPageScrollLock() {
+      const shouldLock = pageScrollShouldLock();
+      const locked = document.body.classList.contains("page-scroll-lock");
+      if (shouldLock && !locked) {
+        pageScrollLockY = window.scrollY;
+        document.documentElement.classList.add("page-scroll-lock");
+        document.body.classList.add("page-scroll-lock");
+        document.body.style.top = `-${pageScrollLockY}px`;
+        return;
+      }
+      if (!shouldLock && locked) {
+        document.documentElement.classList.remove("page-scroll-lock");
+        document.body.classList.remove("page-scroll-lock");
+        document.body.style.top = "";
+        window.scrollTo(0, pageScrollLockY);
+      }
     }
 
     function syncHeaderOffset() {
@@ -2251,6 +3046,7 @@
     function overlayIsOpen(id) {
       if (id === "watch") return document.body.classList.contains("watch-open");
       if (id === "settings") return !settingsStackEl.hidden;
+      if (id === "ledger") return !ledgerStackEl.hidden;
       if (id === "risk") return !riskCardEl.hidden;
       if (id === "position") return !positionCardEl.hidden;
       if (id === "indicator") return !indicatorCardEl.hidden;
@@ -2269,11 +3065,16 @@
         settingsStackEl.hidden = true;
         return;
       }
+      if (id === "ledger") {
+        ledgerStackEl.hidden = true;
+        return;
+      }
       if (id === "risk") {
         riskCardEl.hidden = true;
         return;
       }
       if (id === "position") {
+        stopPositionCardLive();
         openPositionSymbol = "";
         positionCardEl.hidden = true;
         return;
@@ -2358,7 +3159,7 @@
 
     function syncOpenOverlaysToHistory() {
       if (!isAdaptiveLayout()) return;
-      ["watch", "settings", "risk", "position", "indicator", "pwa", "trade"].forEach((id) => {
+      ["watch", "settings", "ledger", "risk", "position", "indicator", "pwa", "trade"].forEach((id) => {
         if (overlayIsOpen(id) && overlayStack.indexOf(id) === -1) rememberOverlayOpen(id);
       });
     }
@@ -2452,9 +3253,13 @@
       return category || "ордер";
     }
 
+    function ledgerStackOpen() {
+      return !ledgerStackEl.hidden;
+    }
+
     function renderLedger() {
       if (!ledger) {
-        feeLedgerSummaryEl.textContent = "Сделки ещё не записаны в базу.";
+        feeLedgerSummaryEl.textContent = "Сверка ещё не рассчитана.";
         feeLedgerRowsEl.innerHTML = "";
         return;
       }
@@ -2480,13 +3285,27 @@
     }
 
     async function loadLedger() {
+      if (!ledgerStackOpen()) return;
       const symbol = viewMode === "all-stats" ? "" : currentSymbol;
       const query = symbol ? `?symbol=${encodeURIComponent(symbol)}` : "";
+      if (!ledger) feeLedgerSummaryEl.textContent = "Считаю сверку...";
       const response = await fetch(`/api/ledger${query}`);
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Ошибка сверки комиссии");
       ledger = payload;
       renderLedger();
+    }
+
+    function openLedgerStack() {
+      if (!settingsStackEl.hidden) closeSettingsStack();
+      const wasOpen = ledgerStackOpen();
+      ledgerStackEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("ledger");
+      loadLedger().catch((error) => setError(error.message));
+    }
+
+    function closeLedgerStack() {
+      hideOverlay("ledger", false);
     }
 
     async function loadWaltStatus() {
@@ -2556,6 +3375,8 @@
       chartWrapEl.classList.toggle("stats-view", statsView);
       canvas.hidden = statsView;
       legendEl.hidden = statsView;
+      chartReadoutEl.hidden = statsView;
+      if (statsView) hideChartTooltip();
       opsStatsEl.hidden = !statsView;
       renderTradeBar();
       if (viewMode !== "all-stats") renderOpenList();
@@ -2566,7 +3387,7 @@
       }
       if (tradeStats) renderTradeStats(tradeStats);
       renderWatchlist();
-      loadLedger().catch((error) => setError(error.message));
+      if (ledgerStackOpen()) loadLedger().catch((error) => setError(error.message));
     }
 
     function showAssetChart() {
@@ -2617,12 +3438,130 @@
       if (openIndicatorName) openIndicatorCard(openIndicatorName);
     }
 
+    function chartCssSize() {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        width: Math.max(1, rect.width),
+        height: Math.max(1, rect.height),
+      };
+    }
+
+    function syncCanvasBuffer() {
+      const size = chartCssSize();
+      const dpr = window.devicePixelRatio || 1;
+      const bufferWidth = Math.max(1, Math.round(size.width * dpr));
+      const bufferHeight = Math.max(1, Math.round(size.height * dpr));
+      if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
+        canvas.width = bufferWidth;
+        canvas.height = bufferHeight;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return size;
+    }
+
+    function candleTimeText(value) {
+      if (!value) return "время н/д";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value);
+      return date.toLocaleString("ru-RU", {
+        timeZone: "Europe/Moscow",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      }) + " МСК";
+    }
+
+    function candleChangePct(candle) {
+      const open = Number(candle.open);
+      const close = Number(candle.close);
+      if (!open) return 0;
+      return (close - open) / open * 100;
+    }
+
+    function candleSummaryHtml(candle, index, total) {
+      const state = candle.forming ? "формируется" : "закрыта";
+      const change = candleChangePct(candle);
+      const changeSign = change > 0 ? "+" : "";
+      return `<b>${candleTimeText(candle.time)}</b>` +
+        `свеча ${index + 1} из ${total}, ${state}<br>` +
+        `O ${fmt(candle.open, 5)} · H ${fmt(candle.high, 5)}<br>` +
+        `L ${fmt(candle.low, 5)} · C ${fmt(candle.close, 5)}<br>` +
+        `ход ${changeSign}${change.toFixed(2)}%<br>` +
+        `SMA6 ${fmt(candle.sma_fast, 5)} · SMA18 ${fmt(candle.sma_slow, 5)}`;
+    }
+
+    function candleSummaryText(candle, index, total) {
+      const state = candle.forming ? "формируется" : "закрыта";
+      const change = candleChangePct(candle);
+      const changeSign = change > 0 ? "+" : "";
+      return `${candleTimeText(candle.time)} · свеча ${index + 1} из ${total}, ${state}. ` +
+        `O ${fmt(candle.open, 5)}, H ${fmt(candle.high, 5)}, L ${fmt(candle.low, 5)}, C ${fmt(candle.close, 5)}. ` +
+        `Ход ${changeSign}${change.toFixed(2)}%. SMA6 ${fmt(candle.sma_fast, 5)}, SMA18 ${fmt(candle.sma_slow, 5)}.`;
+    }
+
+    function hideChartTooltip() {
+      chartTooltipEl.hidden = true;
+    }
+
+    function placeChartTooltip(clientX, clientY) {
+      const stage = chartStageEl.getBoundingClientRect();
+      const tip = chartTooltipEl.getBoundingClientRect();
+      let left = clientX - stage.left + 14;
+      let top = clientY - stage.top + 14;
+      if (left + tip.width > stage.width - 8) left = clientX - stage.left - tip.width - 14;
+      if (top + tip.height > stage.height - 8) top = clientY - stage.top - tip.height - 14;
+      chartTooltipEl.style.left = `${Math.max(8, left)}px`;
+      chartTooltipEl.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function showChartTooltip(candle, index, total, clientX, clientY) {
+      chartTooltipEl.innerHTML = candleSummaryHtml(candle, index, total);
+      chartTooltipEl.hidden = false;
+      placeChartTooltip(clientX, clientY);
+    }
+
+    function renderChartReadout() {
+      if (!chartView || !chartView.candles.length) {
+        chartReadoutEl.textContent = "Свеча не выбрана.";
+        return;
+      }
+      const index = chartSelectedIndex !== null ? chartSelectedIndex : chartHoverIndex;
+      if (index === null || !chartView.candles[index]) {
+        chartReadoutEl.textContent = "Наведите курсор на свечу или нажмите на неё.";
+        return;
+      }
+      chartReadoutEl.textContent = candleSummaryText(chartView.candles[index], index, chartView.candles.length);
+    }
+
+    function candleIndexAt(clientX) {
+      if (!chartView || !chartView.candles.length) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      if (x < chartView.pad.left || x > chartView.width - chartView.pad.right) return null;
+      const index = Math.floor((x - chartView.pad.left) / chartView.xStep);
+      if (index < 0 || index >= chartView.candles.length) return null;
+      return index;
+    }
+
     function drawChart(asset) {
       const candles = asset.candles || [];
-      const width = canvas.width;
-      const height = canvas.height;
+      const size = syncCanvasBuffer();
+      const width = size.width;
+      const height = size.height;
       ctx.clearRect(0, 0, width, height);
-      if (!candles.length) return;
+      chartView = null;
+      if (!candles.length) {
+        hideChartTooltip();
+        renderChartReadout();
+        return;
+      }
+      if (chartSelectedIndex !== null && chartSelectedIndex >= candles.length) {
+        chartSelectedIndex = candles.length - 1;
+      }
+      if (chartHoverIndex !== null && chartHoverIndex >= candles.length) {
+        chartHoverIndex = null;
+      }
       const pad = { left: 64, right: 16, top: 16, bottom: 28 };
       const highs = candles.map((c) => c.high);
       const lows = candles.map((c) => c.low);
@@ -2634,6 +3573,7 @@
       const plotH = height - pad.top - pad.bottom;
       const xStep = plotW / candles.length;
       const yOf = (price) => pad.top + (maxPrice - price) / span * plotH;
+      chartView = { candles, pad, width, height, xStep, yOf };
 
       ctx.strokeStyle = "#2a3446";
       ctx.fillStyle = "#93a0b5";
@@ -2648,8 +3588,15 @@
         ctx.fillText(fmt(price, 5), 8, y + 4);
       }
 
+      const activeIndex = chartHoverIndex !== null ? chartHoverIndex : chartSelectedIndex;
       candles.forEach((candle, index) => {
         const x = pad.left + index * xStep + xStep / 2;
+        if (index === chartSelectedIndex || index === chartHoverIndex) {
+          ctx.fillStyle = index === chartSelectedIndex
+            ? "rgba(106, 167, 255, 0.16)"
+            : "rgba(147, 160, 181, 0.10)";
+          ctx.fillRect(pad.left + index * xStep, pad.top, xStep, plotH);
+        }
         const up = candle.close >= candle.open;
         ctx.strokeStyle = up ? "#3dbe7a" : "#e25b5b";
         ctx.fillStyle = candle.forming ? "transparent" : (up ? "#3dbe7a" : "#e25b5b");
@@ -2690,10 +3637,35 @@
       }
       drawLine("sma_fast", "#f0c14b");
       drawLine("sma_slow", "#7d8cff");
+
+      if (activeIndex !== null && candles[activeIndex]) {
+        const candle = candles[activeIndex];
+        const x = pad.left + activeIndex * xStep + xStep / 2;
+        const y = yOf(candle.close);
+        ctx.strokeStyle = "rgba(232, 237, 245, 0.45)";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, pad.top);
+        ctx.lineTo(x, pad.top + plotH);
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(width - pad.right, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      renderChartReadout();
+    }
+
+    function redrawChart() {
+      if (viewMode === "chart" && currentAsset) drawChart(currentAsset);
     }
 
     async function loadAsset(symbol) {
       if (symbol !== currentSymbol || viewMode !== "chart") rememberCurrentScreen();
+      if (symbol !== currentSymbol) {
+        chartSelectedIndex = null;
+        chartHoverIndex = null;
+        hideChartTooltip();
+      }
       currentSymbol = symbol;
       viewMode = "chart";
       updateHeaderSelected();
@@ -2814,61 +3786,101 @@
       }
     }
 
-    function reliabilityText(item) {
-      if (item.reliability_pct === null || item.reliability_pct === undefined) return "н/д";
-      const samples = Number(item.reliability_samples) || 0;
-      return `${Number(item.reliability_pct).toFixed(0)}%<span class="indicator-reliability-samples">${samples} пров.</span>`;
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
     }
 
-    function reliabilityClass(item) {
-      if (item.reliability_pct === null || item.reliability_pct === undefined) return "";
-      const pct = Number(item.reliability_pct);
-      if (pct >= 55) return "high";
-      if (pct < 45) return "low";
-      return "";
-    }
-
-    function reliabilityTitle(item) {
-      const samples = Number(item.reliability_samples) || 0;
-      if (item.reliability_pct === null || item.reliability_pct === undefined) {
-        return "Для этого индикатора нет исторической оценки.";
+    function reliabilityParts(item, invertedScore) {
+      const pct = invertedScore ? item.inverted_reliability_pct : item.reliability_pct;
+      const samplesRaw = invertedScore ? item.inverted_reliability_samples : item.reliability_samples;
+      const samples = Number(samplesRaw) || 0;
+      if (pct === null || pct === undefined) {
+        return { pctText: "н/д", samplesText: "нет истории", tone: "", title: "Для этого индикатора нет исторической оценки." };
       }
-      return `Совпадений ${Number(item.reliability_pct).toFixed(1)}% из ${samples} проверок за историю 4ч свечей.`;
+      const tone = Number(pct) >= 55 ? "high" : (Number(pct) < 45 ? "low" : "");
+      const direction = invertedScore ? " Голос наоборот." : "";
+      return {
+        pctText: `${Number(pct).toFixed(0)}%`,
+        samplesText: `${samples} пров.`,
+        tone,
+        title: `Совпадений ${Number(pct).toFixed(1)}% из ${samples} проверок за историю 4ч свечей.${direction}`,
+      };
+    }
+
+    function indicatorVariantHtml(item, mode) {
+      const invertedScore = mode === "reverse";
+      const score = reliabilityParts(item, invertedScore);
+      const checked = invertedScore ? item.inverted : !item.inverted;
+      const label = invertedScore ? "Наоборот" : "Прямой";
+      return `
+        <label class="indicator-variant" title="${escapeHtml(score.title)}">
+          <input type="radio" name="indicator-variant-${escapeHtml(item.name)}" data-indicator-variant="${escapeHtml(item.name)}" value="${mode}" ${checked ? "checked" : ""}>
+          <span class="indicator-radio" aria-hidden="true"></span>
+          <span class="label">${label}</span>
+          <span class="value ${score.tone}">${score.pctText}</span>
+          <span class="sub">${score.samplesText}</span>
+        </label>
+      `;
+    }
+
+    function indicatorChoiceHtml(item) {
+      const active = reliabilityParts(item, Boolean(item.inverted));
+      const classes = [
+        "indicator-choice",
+        item.enabled ? "is-on" : "is-off",
+        item.inverted ? "mode-reverse" : "mode-direct",
+        item.invertible ? "has-variants" : "",
+      ].filter(Boolean).join(" ");
+      const heroLabel = item.inverted ? "Надёжность наоборот" : "Надёжность";
+      const variants = item.invertible
+        ? `<div class="indicator-variants" role="radiogroup" aria-label="Вариант ${escapeHtml(item.name)}">${indicatorVariantHtml(item, "direct")}${indicatorVariantHtml(item, "reverse")}</div>`
+        : "";
+      return `
+        <article class="${classes}">
+          <div class="indicator-choice-head">
+            <div>
+              <div class="position-kicker">${escapeHtml(item.group)}</div>
+              <h4>${escapeHtml(item.name)}</h4>
+            </div>
+            <label class="indicator-power">
+              <input type="checkbox" role="switch" data-indicator-toggle="${escapeHtml(item.name)}" ${item.enabled ? "checked" : ""} aria-label="Включить ${escapeHtml(item.name)}">
+              <span class="ios-switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="indicator-choice-hero" title="${escapeHtml(active.title)}">
+            <span>${heroLabel}</span>
+            <b class="${active.tone}">${active.pctText}</b>
+          </div>
+          <div class="indicator-choice-lag">${active.samplesText}</div>
+          ${variants}
+        </article>
+      `;
     }
 
     function renderIndicatorSettings(indicators) {
       const rows = Array.isArray(indicators) ? indicators : [];
+      indicatorSettingsRows = rows;
       if (!rows.length) {
         indicatorSettingsEl.innerHTML = '<div class="muted">Список индикаторов ещё не загружен.</div>';
         return;
       }
-      const groups = [];
-      rows.forEach((item) => {
-        const last = groups[groups.length - 1];
-        if (!last || last.name !== item.group) {
-          groups.push({ name: item.group, items: [item] });
-        } else {
-          last.items.push(item);
-        }
-      });
-      indicatorSettingsEl.innerHTML = groups.map((group) => `
-        <div class="indicator-toggle-group">
-          <h4>${group.name}</h4>
-          ${group.items.map((item) => `
-            <label class="indicator-toggle">
-              <input type="checkbox" data-indicator-toggle="${item.name}" ${item.enabled ? "checked" : ""}>
-              <span class="indicator-toggle-name">${item.name}</span>
-              <span class="indicator-reliability ${reliabilityClass(item)}" title="${reliabilityTitle(item)}">${reliabilityText(item)}</span>
-            </label>
-          `).join("")}
-        </div>
-      `).join("");
+      indicatorSettingsEl.innerHTML = rows.map((item) => indicatorChoiceHtml(item)).join("");
     }
 
     function disabledIndicatorNames() {
       return Array.from(indicatorSettingsEl.querySelectorAll("[data-indicator-toggle]"))
         .filter((input) => !input.checked)
         .map((input) => input.dataset.indicatorToggle);
+    }
+
+    function invertedIndicatorNames() {
+      return Array.from(indicatorSettingsEl.querySelectorAll("[data-indicator-variant]"))
+        .filter((input) => input.checked && input.value === "reverse")
+        .map((input) => input.dataset.indicatorVariant);
     }
 
     async function saveIndicatorSettings() {
@@ -2879,11 +3891,15 @@
       const response = await fetch("/api/indicators", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ disabled: disabledIndicatorNames() }),
+        body: JSON.stringify({
+          disabled: disabledIndicatorNames(),
+          inverted: invertedIndicatorNames(),
+        }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Ошибка сохранения индикаторов");
       renderSettings(payload);
+      renderIndicatorSettings(payload.indicators);
       await loadWatchlist();
     }
 
@@ -2905,6 +3921,7 @@
       if (!response.ok) throw new Error(payload.error || "Ошибка сохранения комиссии");
       renderSettings(payload);
       await loadTradeStats();
+      await loadLedger();
     }
 
     async function loadTradeStats() {
@@ -2948,15 +3965,10 @@
       await loadAsset(currentSymbol);
     }
 
-    openListEl.addEventListener("click", async (event) => {
+    openListEl.addEventListener("click", (event) => {
       const row = event.target.closest("[data-symbol]");
       if (!row) return;
-      try {
-        await loadAsset(row.dataset.symbol);
-        openPositionCard(row.dataset.symbol);
-      } catch (error) {
-        setError(error.message);
-      }
+      openPositionCard(row.dataset.symbol);
     });
 
     watchlistEl.addEventListener("click", async (event) => {
@@ -2996,7 +4008,44 @@
       syncHeaderOffset();
       if (!isAdaptiveLayout()) closeWatchMenu();
       else syncOpenOverlaysToHistory();
+      syncPageScrollLock();
+      redrawChart();
     });
+
+    canvas.addEventListener("pointermove", (event) => {
+      const index = candleIndexAt(event.clientX);
+      chartHoverIndex = index;
+      if (index === null || !chartView) {
+        hideChartTooltip();
+        redrawChart();
+        return;
+      }
+      redrawChart();
+      showChartTooltip(chartView.candles[index], index, chartView.candles.length, event.clientX, event.clientY);
+    });
+
+    canvas.addEventListener("pointerleave", () => {
+      chartHoverIndex = null;
+      hideChartTooltip();
+      redrawChart();
+    });
+
+    canvas.addEventListener("click", (event) => {
+      const index = candleIndexAt(event.clientX);
+      if (index === null) return;
+      chartSelectedIndex = index;
+      redrawChart();
+      if (chartView) {
+        showChartTooltip(chartView.candles[index], index, chartView.candles.length, event.clientX, event.clientY);
+      }
+    });
+
+    if (typeof ResizeObserver === "function") {
+      const chartResizeObserver = new ResizeObserver(() => {
+        redrawChart();
+      });
+      chartResizeObserver.observe(chartStageEl);
+    }
 
     window.addEventListener("popstate", () => {
       closeTopOverlayFromHistory();
@@ -3108,10 +4157,23 @@
     });
 
     function openSettingsStack() {
+      if (ledgerStackOpen()) closeLedgerStack();
       const wasOpen = !settingsStackEl.hidden;
       settingsStackEl.hidden = false;
       if (!wasOpen) rememberOverlayOpen("settings");
     }
+
+    document.getElementById("fee-ledger-open").addEventListener("click", () => {
+      openLedgerStack();
+    });
+
+    document.getElementById("ledger-close").addEventListener("click", () => {
+      closeLedgerStack();
+    });
+
+    ledgerStackEl.addEventListener("click", (event) => {
+      if (event.target === ledgerStackEl) closeLedgerStack();
+    });
 
     function closeSettingsStack() {
       hideOverlay("settings", false);
@@ -3136,6 +4198,7 @@
         return;
       }
       if (!settingsStackEl.hidden) closeSettingsStack();
+      if (!ledgerStackEl.hidden) closeLedgerStack();
       if (document.body.classList.contains("watch-open")) closeWatchMenu();
       if (!riskCardEl.hidden) closeRiskCard();
       if (!positionCardEl.hidden) closePositionCard();
@@ -3202,11 +4265,21 @@
 
     indicatorSettingsEl.addEventListener("change", (event) => {
       const input = event.target;
-      if (!(input instanceof HTMLInputElement) || !input.dataset.indicatorToggle) return;
+      if (!(input instanceof HTMLInputElement)) return;
+      if (!input.dataset.indicatorToggle && !input.dataset.indicatorVariant) return;
       saveIndicatorSettings().catch((error) => {
-        input.checked = !input.checked;
         setError(error.message);
+        loadSettings().catch(() => {});
       });
+    });
+
+    indicatorSettingsEl.addEventListener("click", (event) => {
+      if (event.target.closest(".indicator-power")) return;
+      const card = event.target.closest(".indicator-choice");
+      if (!card) return;
+      const toggle = card.querySelector("[data-indicator-toggle]");
+      if (!toggle || !toggle.dataset.indicatorToggle) return;
+      openSettingsIndicatorHelp(toggle.dataset.indicatorToggle);
     });
 
     if (history.state && history.state.dashboardOverlay) {
@@ -3278,11 +4351,11 @@
     });
 
     syncHeaderOffset();
+    applyMainView();
     loadWatchlist().catch((error) => setError(error.message));
     loadTradeStats().catch((error) => setError(error.message));
     loadSettings().catch((error) => setError(error.message));
     loadWaltStatus().catch((error) => setError(error.message));
-    loadLedger().catch((error) => setError(error.message));
     setInterval(() => {
       loadWatchlist().catch((error) => setError(error.message));
       loadTradeStats().catch((error) => setError(error.message));

@@ -1039,7 +1039,9 @@ def execute_preview(preview_id: str) -> dict[str, object]:
 
 
 def live_positions_snapshot() -> dict[str, object]:
+    now_msk = datetime.now(tz=timezone.utc).astimezone(MSK)
     return {
-        "updated_at_msk": datetime.now(tz=timezone.utc).astimezone(MSK).strftime("%Y-%m-%d %H:%M"),
+        "updated_at_msk": now_msk.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at_unix": int(now_msk.timestamp()),
         "positions": open_positions(),
     }

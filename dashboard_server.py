@@ -27,8 +27,12 @@ from check_plan_filters import (
     StrategyGroup,
     TrendSnapshot,
     analyze_symbol,
+    build_snapshot,
+    candles_fetched_at,
+    find_market,
     indicators_settings_payload,
     load_indicator_reliability,
+    load_mark_candles,
     load_markets,
     save_indicator_settings,
     save_risk_override,
@@ -72,6 +76,10 @@ TRADE_STATS_FILE = ROOT / "cache" / "agent_trade_stats.json"
 FEE_FILE = ROOT / "platform_fee.json"
 POSITION_SIDES = frozenset({"long", "short"})
 MSK = timezone(timedelta(hours=3))
+POSITIONS_REFRESH_TTL = timedelta(seconds=15)
+LIGHTER_PRICE_TTL = timedelta(seconds=60)
+_positions_refreshed_at: datetime | None = None
+_positions_refresh_lock = threading.Lock()
 DEFAULT_FEE_PERCENT = 0.07
 DEFAULT_FEE_FROM = "2026-09-29T00:00:00+03:00"
 MAX_FEE_PERCENT = 5.0
@@ -225,15 +233,47 @@ def position_from_payload(item: object) -> dict[str, object] | None:
     }
 
 
+def parse_msk_stamp(text: str) -> datetime | None:
+    for stamp_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            naive = datetime.strptime(text, stamp_format)
+        except ValueError:
+            continue
+        return naive.replace(tzinfo=MSK)
+    return None
+
+
+def positions_stamp_unix(payload: dict[str, object]) -> int | None:
+    unix_raw = payload.get("updated_at_unix")
+    if isinstance(unix_raw, bool):
+        unix_raw = None
+    if isinstance(unix_raw, int):
+        return unix_raw
+    if isinstance(unix_raw, float):
+        return int(unix_raw)
+    updated = payload.get("updated_at_msk")
+    if not isinstance(updated, str) or updated == "":
+        return None
+    parsed = parse_msk_stamp(updated)
+    if parsed is None:
+        return None
+    return int(parsed.timestamp())
+
+
 def load_agent_positions() -> dict[str, object]:
+    empty: dict[str, object] = {
+        "updated_at_msk": "",
+        "updated_at_unix": None,
+        "positions": [],
+    }
     if not POSITIONS_FILE.exists():
-        return {"updated_at_msk": "", "positions": []}
+        return empty
     try:
         payload = json.loads(POSITIONS_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"updated_at_msk": "", "positions": []}
+        return empty
     if not isinstance(payload, dict):
-        return {"updated_at_msk": "", "positions": []}
+        return empty
     raw_positions = payload.get("positions")
     positions: list[dict[str, object]] = []
     if isinstance(raw_positions, list):
@@ -243,7 +283,11 @@ def load_agent_positions() -> dict[str, object]:
                 positions.append(position)
     updated = payload.get("updated_at_msk")
     updated_text = updated if isinstance(updated, str) else ""
-    return {"updated_at_msk": updated_text, "positions": positions}
+    return {
+        "updated_at_msk": updated_text,
+        "updated_at_unix": positions_stamp_unix(payload),
+        "positions": positions,
+    }
 
 
 def positions_by_symbol() -> dict[str, dict[str, object]]:
@@ -272,8 +316,10 @@ def save_agent_positions(payload: object) -> dict[str, object]:
         if position is None:
             raise RuntimeError("В списке есть позиция без symbol, side или contract_id.")
         positions.append(position)
+    now_msk = datetime.now(tz=timezone.utc).astimezone(MSK)
     snapshot = {
-        "updated_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
+        "updated_at_msk": now_msk.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at_unix": int(now_msk.timestamp()),
         "positions": positions,
     }
     POSITIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -545,6 +591,7 @@ def dashboard_settings_payload() -> dict[str, object]:
     payload = load_fee_settings()
     indicators = indicators_settings_payload()
     payload["disabled_indicators"] = indicators.get("disabled")
+    payload["inverted_indicators"] = indicators.get("inverted")
     payload["indicators"] = indicators.get("indicators")
     return payload
 
@@ -607,14 +654,116 @@ def save_trade_stats(payload: object) -> dict[str, object]:
     return snapshot
 
 
-def refresh_live_positions() -> None:
+def remember_positions_refresh(moment: datetime) -> None:
+    global _positions_refreshed_at
+    _positions_refreshed_at = moment
+
+
+def positions_refreshed_at() -> datetime | None:
+    if _positions_refreshed_at is not None:
+        return _positions_refreshed_at
+    snapshot = load_agent_positions()
+    unix_raw = snapshot.get("updated_at_unix")
+    if isinstance(unix_raw, int):
+        return datetime.fromtimestamp(unix_raw, tz=timezone.utc)
+    return None
+
+
+def refresh_live_positions(force: bool = False) -> None:
     if load_tokens() is None:
         return
-    try:
-        save_agent_positions(live_positions_snapshot())
-        sync_if_connected()
-    except WaltMcpError:
-        return
+    now_utc = datetime.now(tz=timezone.utc)
+    with _positions_refresh_lock:
+        last_refresh = positions_refreshed_at()
+        if (
+            not force
+            and last_refresh is not None
+            and now_utc - last_refresh < POSITIONS_REFRESH_TTL
+        ):
+            return
+        try:
+            save_agent_positions(live_positions_snapshot())
+        except WaltMcpError:
+            return
+        remember_positions_refresh(datetime.now(tz=timezone.utc))
+
+
+def data_at_unix_for_market(market_id: int) -> int | None:
+    times: list[datetime] = []
+    price_at = candles_fetched_at(market_id)
+    if price_at is not None:
+        times.append(price_at)
+    positions_at = positions_refreshed_at()
+    if positions_at is not None:
+        times.append(positions_at)
+    if not times:
+        return None
+    return int(min(times).timestamp())
+
+
+def data_at_unix_for(symbol: str) -> int | None:
+    market = find_market(load_markets(), symbol)
+    return data_at_unix_for_market(market.market_id)
+
+
+def lag_seconds_from(data_at_unix: int | None, now_utc: datetime) -> int | None:
+    if data_at_unix is None:
+        return None
+    lag = int(now_utc.timestamp()) - data_at_unix
+    if lag < 0:
+        return 0
+    return lag
+
+
+def enrich_open_position(
+    symbol: str,
+    last_price: float,
+    fee_percent: float,
+    data_at_unix: int | None,
+    now_utc: datetime,
+) -> dict[str, object] | None:
+    open_positions = positions_by_symbol()
+    if symbol not in open_positions:
+        return None
+    enriched = position_with_pnl(open_positions[symbol], last_price, fee_percent)
+    enriched["data_at_unix"] = data_at_unix
+    enriched["lag_seconds"] = lag_seconds_from(data_at_unix, now_utc)
+    return enriched
+
+
+def last_price_for_symbol(symbol: str, now_utc: datetime) -> float:
+    markets = load_markets()
+    market = find_market(markets, symbol)
+    candles = load_mark_candles(market.market_id)
+    snapshot = build_snapshot(symbol, candles, now_utc)
+    return snapshot.last_price
+
+
+def position_card_payload(symbol: str) -> dict[str, object]:
+    wanted = symbol.upper()
+    if wanted not in WATCHLIST:
+        raise RuntimeError(f"Тикер {wanted} не входит в список наблюдения.")
+    refresh_live_positions()
+    now_utc = datetime.now(tz=timezone.utc)
+    last_price = last_price_for_symbol(wanted, now_utc)
+    data_at_unix = data_at_unix_for(wanted)
+    position = enrich_open_position(
+        wanted,
+        last_price,
+        current_fee_percent(),
+        data_at_unix,
+        now_utc,
+    )
+    return {
+        "symbol": wanted,
+        "last_price": last_price,
+        "position": position,
+        "data_at_unix": data_at_unix,
+        "lag_seconds": lag_seconds_from(data_at_unix, now_utc),
+        "price_ttl_seconds": int(LIGHTER_PRICE_TTL.total_seconds()),
+        "positions_ttl_seconds": int(POSITIONS_REFRESH_TTL.total_seconds()),
+        "server_time_unix": int(now_utc.timestamp()),
+    }
 
 
 def watchlist_payload() -> dict[str, object]:
@@ -637,6 +786,8 @@ def watchlist_payload() -> dict[str, object]:
             now_utc,
         )
         payload = analysis_payload(analysis)
+        market = find_market(markets, analysis.symbol)
+        data_at_unix = data_at_unix_for_market(market.market_id)
         items.append(
             {
                 "symbol": analysis.symbol,
@@ -654,10 +805,12 @@ def watchlist_payload() -> dict[str, object]:
                 "abstain_votes": exclusive_vote_counts(analysis.checks)[2],
                 "strategy_count": analysis.strategy_count,
                 "position": (
-                    position_with_pnl(
-                        open_positions[analysis.symbol],
+                    enrich_open_position(
+                        analysis.symbol,
                         analysis.last_price,
                         fee_percent,
+                        data_at_unix,
+                        now_utc,
                     )
                     if analysis.symbol in open_positions
                     else None
@@ -822,6 +975,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
                 self.send_json(200, asset_payload(symbols[0]))
                 return
+            if parsed.path == "/api/position":
+                query = parse_qs(parsed.query)
+                symbols = query.get("symbol", [])
+                if not symbols:
+                    self.send_json(400, {"error": "Нужен параметр symbol."})
+                    return
+                self.send_json(200, position_card_payload(symbols[0]))
+                return
         except WaltMcpError as error:
             self.send_json(502, {"error": str(error)})
             return
@@ -854,6 +1015,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             payload = json.loads(raw_body.decode("utf-8"))
             if parsed.path == "/api/positions":
                 snapshot = save_agent_positions(payload)
+                remember_positions_refresh(datetime.now(tz=timezone.utc))
             elif parsed.path == "/api/settings":
                 save_fee_percent(payload)
                 snapshot = dashboard_settings_payload()
