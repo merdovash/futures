@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Дашборд фильтров плана</title>
+  <style>
+    :root {
+      --bg: #10141c;
+      --panel: #171d28;
+      --line: #2a3446;
+      --text: #e8edf5;
+      --muted: #93a0b5;
+      --green: #3dbe7a;
+      --red: #e25b5b;
+      --amber: #d7a441;
+      --blue: #6aa7ff;
+      --sma-fast: #f0c14b;
+      --sma-slow: #7d8cff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    h1 { margin: 0; font-size: 20px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    button {
+      background: #243044;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 240px 1fr 340px;
+      min-height: calc(100vh - 74px);
+    }
+    .panel {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      padding: 12px;
+    }
+    .panel:last-child { border-right: 0; border-left: 1px solid var(--line); }
+    .watch-item {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      text-align: left;
+    }
+    .watch-item.active { outline: 1px solid var(--blue); }
+    .price { font-variant-numeric: tabular-nums; }
+    .up { color: var(--green); }
+    .down { color: var(--red); }
+    .chart-wrap { padding: 16px; }
+    canvas {
+      width: 100%;
+      height: 460px;
+      background: #121824;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 14px 0;
+    }
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .stat b { display: block; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 8px 4px; vertical-align: top; }
+    .ok { color: var(--green); }
+    .no { color: var(--red); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .badge.ok { background: rgba(61, 190, 122, 0.15); }
+    .badge.no { background: rgba(226, 91, 91, 0.15); }
+    .legend { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+    .error { color: var(--red); padding: 16px; }
+    @media (max-width: 1100px) {
+      .layout { grid-template-columns: 1fr; }
+      .panel { border: 0; border-bottom: 1px solid var(--line); }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      canvas { height: 340px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Дашборд фильтров плана</h1>
+      <div class="muted" id="status">Загрузка рынка...</div>
+    </div>
+    <button id="refresh" type="button">Обновить</button>
+  </header>
+  <div class="layout">
+    <aside class="panel" id="watchlist"></aside>
+    <main class="chart-wrap">
+      <div id="error" class="error" hidden></div>
+      <div class="stats" id="stats"></div>
+      <canvas id="chart" width="1100" height="460"></canvas>
+      <div class="legend">
+        <span><i class="swatch" style="background:#3dbe7a"></i>рост</span>
+        <span><i class="swatch" style="background:#e25b5b"></i>падение</span>
+        <span><i class="swatch" style="background:#f0c14b"></i>SMA6</span>
+        <span><i class="swatch" style="background:#7d8cff"></i>SMA18</span>
+        <span>последняя свеча ещё формируется</span>
+      </div>
+    </main>
+    <aside class="panel">
+      <h2 id="asset-title">Фильтры</h2>
+      <div class="muted" id="decision"></div>
+      <table>
+        <thead>
+          <tr><th>Индикатор</th><th>Лонг</th><th>Шорт</th></tr>
+        </thead>
+        <tbody id="checks"></tbody>
+      </table>
+      <div class="muted" id="notes" style="margin-top:12px"></div>
+    </aside>
+  </div>
+  <script>
+    const watchlistEl = document.getElementById("watchlist");
+    const statsEl = document.getElementById("stats");
+    const checksEl = document.getElementById("checks");
+    const notesEl = document.getElementById("notes");
+    const statusEl = document.getElementById("status");
+    const errorEl = document.getElementById("error");
+    const titleEl = document.getElementById("asset-title");
+    const decisionEl = document.getElementById("decision");
+    const canvas = document.getElementById("chart");
+    const ctx = canvas.getContext("2d");
+    let currentSymbol = "NVDA";
+    let watchItems = [];
+
+    function fmt(value, digits) {
+      if (value === null || value === undefined) return "—";
+      return Number(value).toLocaleString("ru-RU", { maximumFractionDigits: digits });
+    }
+
+    function signed(value) {
+      const number = Number(value);
+      const cls = number > 0 ? "up" : number < 0 ? "down" : "";
+      const sign = number > 0 ? "+" : "";
+      return `<span class="${cls}">${sign}${number.toFixed(2)}%</span>`;
+    }
+
+    function setError(message) {
+      errorEl.hidden = !message;
+      errorEl.textContent = message || "";
+    }
+
+    function renderWatchlist() {
+      watchlistEl.innerHTML = watchItems.map((item) => {
+        const active = item.symbol === currentSymbol ? "active" : "";
+        const longBadge = item.long_ready ? '<span class="badge ok">лонг</span>' : "";
+        const shortBadge = item.short_ready ? '<span class="badge ok">шорт</span>' : "";
+        const idle = (!item.long_ready && !item.short_ready) ? '<span class="badge no">ждать</span>' : "";
+        return `<button class="watch-item ${active}" data-symbol="${item.symbol}" type="button">
+          <span><b>${item.symbol}</b><br><span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}</span>
+          <span>${longBadge}${shortBadge}${idle}</span>
+        </button>`;
+      }).join("");
+    }
+
+    function renderStats(asset) {
+      statsEl.innerHTML = `
+        <div class="stat"><span class="muted">Цена</span><b>${fmt(asset.last_price, 5)}</b></div>
+        <div class="stat"><span class="muted">24ч</span><b>${signed(asset.change_24h_pct)}</b></div>
+        <div class="stat"><span class="muted">SMA6 / SMA18</span><b>${fmt(asset.sma_fast, 5)} / ${fmt(asset.sma_slow, 5)}</b></div>
+        <div class="stat"><span class="muted">Диапазон 24ч</span><b>${Number(asset.range_24h_pct).toFixed(2)}%</b></div>
+      `;
+    }
+
+    function renderChecks(asset) {
+      titleEl.textContent = asset.symbol;
+      const longText = asset.long_ready ? "лонг по плану разрешён" : "лонг: пропуск";
+      const shortText = asset.short_ready ? "шорт по плану разрешён" : "шорт: пропуск";
+      decisionEl.textContent = `${longText}. ${shortText}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
+      checksEl.innerHTML = asset.checks.map((row) => `
+        <tr>
+          <td>${row.name}<div class="muted">${row.detail}</div></td>
+          <td class="${row.long_ok ? "ok" : "no"}">${row.long_ok ? "да" : "нет"}</td>
+          <td class="${row.short_ok ? "ok" : "no"}">${row.short_ok ? "да" : "нет"}</td>
+        </tr>
+      `).join("");
+      notesEl.innerHTML = asset.notes.map((note) => `<div>${note}</div>`).join("") +
+        "<div>Это сверка фильтров, а не команда открывать сделку.</div>";
+    }
+
+    function drawChart(asset) {
+      const candles = asset.candles || [];
+      const width = canvas.width;
+      const height = canvas.height;
+      ctx.clearRect(0, 0, width, height);
+      if (!candles.length) return;
+      const pad = { left: 64, right: 16, top: 16, bottom: 28 };
+      const highs = candles.map((c) => c.high);
+      const lows = candles.map((c) => c.low);
+      const smaValues = candles.flatMap((c) => [c.sma_fast, c.sma_slow]).filter((v) => v !== null);
+      const maxPrice = Math.max(...highs, ...smaValues);
+      const minPrice = Math.min(...lows, ...smaValues);
+      const span = maxPrice - minPrice || 1;
+      const plotW = width - pad.left - pad.right;
+      const plotH = height - pad.top - pad.bottom;
+      const xStep = plotW / candles.length;
+      const yOf = (price) => pad.top + (maxPrice - price) / span * plotH;
+
+      ctx.strokeStyle = "#2a3446";
+      ctx.fillStyle = "#93a0b5";
+      ctx.font = "12px Segoe UI";
+      for (let i = 0; i <= 4; i += 1) {
+        const price = maxPrice - span * i / 4;
+        const y = yOf(price);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(width - pad.right, y);
+        ctx.stroke();
+        ctx.fillText(fmt(price, 5), 8, y + 4);
+      }
+
+      candles.forEach((candle, index) => {
+        const x = pad.left + index * xStep + xStep / 2;
+        const up = candle.close >= candle.open;
+        ctx.strokeStyle = up ? "#3dbe7a" : "#e25b5b";
+        ctx.fillStyle = candle.forming ? "transparent" : (up ? "#3dbe7a" : "#e25b5b");
+        ctx.beginPath();
+        ctx.moveTo(x, yOf(candle.high));
+        ctx.lineTo(x, yOf(candle.low));
+        ctx.stroke();
+        const top = yOf(Math.max(candle.open, candle.close));
+        const bottom = yOf(Math.min(candle.open, candle.close));
+        const bodyH = Math.max(bottom - top, 1);
+        const bodyW = Math.max(xStep * 0.55, 3);
+        if (candle.forming) {
+          ctx.strokeRect(x - bodyW / 2, top, bodyW, bodyH);
+        } else {
+          ctx.fillRect(x - bodyW / 2, top, bodyW, bodyH);
+        }
+      });
+
+      function drawLine(key, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        let started = false;
+        candles.forEach((candle, index) => {
+          const value = candle[key];
+          if (value === null || value === undefined) return;
+          const x = pad.left + index * xStep + xStep / 2;
+          const y = yOf(value);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        });
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      drawLine("sma_fast", "#f0c14b");
+      drawLine("sma_slow", "#7d8cff");
+    }
+
+    async function loadAsset(symbol) {
+      currentSymbol = symbol;
+      renderWatchlist();
+      const response = await fetch(`/api/asset?symbol=${encodeURIComponent(symbol)}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки актива");
+      renderStats(payload);
+      renderChecks(payload);
+      drawChart(payload);
+      statusEl.textContent = `Обновлено: ${payload.checked_at_msk} МСК`;
+    }
+
+    async function loadWatchlist() {
+      setError("");
+      statusEl.textContent = "Загрузка рынка...";
+      const response = await fetch("/api/watchlist");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки списка");
+      watchItems = payload.items || [];
+      if (!watchItems.some((item) => item.symbol === currentSymbol) && watchItems.length) {
+        currentSymbol = watchItems[0].symbol;
+      }
+      renderWatchlist();
+      if (payload.selected && payload.selected.symbol === currentSymbol) {
+        renderStats(payload.selected);
+        renderChecks(payload.selected);
+        drawChart(payload.selected);
+        statusEl.textContent = `Обновлено: ${payload.selected.checked_at_msk} МСК`;
+        return;
+      }
+      await loadAsset(currentSymbol);
+    }
+
+    watchlistEl.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-symbol]");
+      if (!button) return;
+      try {
+        await loadAsset(button.dataset.symbol);
+      } catch (error) {
+        setError(error.message);
+      }
+    });
+
+    document.getElementById("refresh").addEventListener("click", async () => {
+      try {
+        await loadWatchlist();
+      } catch (error) {
+        setError(error.message);
+      }
+    });
+
+    loadWatchlist().catch((error) => setError(error.message));
+    setInterval(() => {
+      loadWatchlist().catch((error) => setError(error.message));
+    }, 60000);
+  </script>
+</body>
+</html>

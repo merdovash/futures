@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "walt": {
+      "url": "https://wallettg.net/bot-relay/public-api/mcp"
+    }
+  }
+}
