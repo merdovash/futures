@@ -9,11 +9,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterable
 
 
@@ -23,8 +25,14 @@ FOUR_HOURS = timedelta(hours=4)
 SMA_FAST_PERIOD = 6
 SMA_SLOW_PERIOD = 18
 CANDLE_LIMIT = 40
+RECENT_CANDLE_COUNT = 4
+CANDLE_MEMORY_TTL = timedelta(seconds=60)
+MARKET_MEMORY_TTL = timedelta(seconds=60)
+FUNDING_MEMORY_TTL = timedelta(minutes=15)
 USUAL_FUNDING_PCT = 0.0032
 GRAM_THIN_VOLUME_USD = 2_000_000.0
+CACHE_DIR = Path(__file__).resolve().parent / "cache"
+CACHE_LOCK = threading.Lock()
 
 STOCK_SYMBOLS = frozenset({"NVDA", "TSLA", "AMD", "INTC", "ANT", "SPCX", "AMZN", "AAPL"})
 INDEX_SYMBOLS = frozenset({"US100", "SPY"})
@@ -115,6 +123,14 @@ class CheckRow:
 
 
 @dataclass(frozen=True)
+class RiskPlan:
+    leverage: int
+    take_profit_pct: float
+    stop_pct: float
+    source: str
+
+
+@dataclass(frozen=True)
 class StrategyGroup:
     name: str
     long_for: int
@@ -163,6 +179,10 @@ class AssetAnalysis:
     short_for: int
     short_against: int
     strategy_count: int
+    leverage: int
+    take_profit_pct: float
+    stop_pct: float
+    risk_source: str
     candles: list[ChartPoint]
     checks: list[CheckRow]
     groups: list[StrategyGroup]
@@ -177,7 +197,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+_api_call_count = 0
+_market_cache: list[MarketInfo] | None = None
+_market_cache_at: datetime | None = None
+_candle_memory: dict[int, list[Candle]] = {}
+_candle_memory_at: dict[int, datetime] = {}
+_funding_memory: dict[int, FundingInfo | None] = {}
+_funding_memory_at: dict[int, datetime] = {}
+
+
+def api_call_count() -> int:
+    return _api_call_count
+
+
 def fetch_json(path: str, query: dict[str, str]) -> dict[str, object]:
+    global _api_call_count
+    _api_call_count += 1
     url = LIGHTER_BASE_URL + path
     if query:
         url = url + "?" + urllib.parse.urlencode(query)
@@ -220,53 +255,106 @@ def as_str(value: object, field_name: str) -> str:
     raise RuntimeError(f"Поле {field_name} имеет неверный тип.")
 
 
-def load_markets() -> list[MarketInfo]:
-    payload = fetch_json("/api/v1/orderBookDetails", {"filter": "perp"})
-    raw_markets = payload.get("order_book_details")
-    if not isinstance(raw_markets, list):
-        raise RuntimeError("В ответе Lighter нет списка контрактов.")
-    markets: list[MarketInfo] = []
-    for item in raw_markets:
-        if not isinstance(item, dict):
-            continue
-        symbol_raw = item.get("symbol")
-        if not isinstance(symbol_raw, str):
-            continue
-        markets.append(
-            MarketInfo(
-                symbol=symbol_raw.upper(),
-                market_id=as_int(item.get("market_id"), "market_id"),
-                status=as_str(item.get("status"), "status") if isinstance(item.get("status"), str) else "",
-                mark_price=as_float(item.get("mark_price"), "mark_price"),
-                daily_quote_volume=as_float(
-                    item.get("daily_quote_token_volume"), "daily_quote_token_volume"
-                ),
-            )
+def cache_fresh(saved_at: datetime | None, ttl: timedelta, now_utc: datetime) -> bool:
+    return saved_at is not None and now_utc - saved_at <= ttl
+
+
+def candle_bucket_start(moment: datetime) -> datetime:
+    epoch = int(moment.timestamp())
+    bucket = epoch - (epoch % int(FOUR_HOURS.total_seconds()))
+    return datetime.fromtimestamp(bucket, tz=timezone.utc)
+
+
+def candle_cache_path(market_id: int) -> Path:
+    return CACHE_DIR / f"candles_4h_{market_id}.json"
+
+
+def candle_to_payload(candle: Candle) -> dict[str, object]:
+    return {
+        "open_time": candle.open_time.isoformat(),
+        "open": candle.open_price,
+        "high": candle.high_price,
+        "low": candle.low_price,
+        "close": candle.close_price,
+    }
+
+
+def candle_from_payload(payload: object) -> Candle | None:
+    if not isinstance(payload, dict):
+        return None
+    open_time_raw = payload.get("open_time")
+    if not isinstance(open_time_raw, str):
+        return None
+    try:
+        open_time = datetime.fromisoformat(open_time_raw)
+        return Candle(
+            open_time=open_time,
+            open_price=as_float(payload.get("open"), "open"),
+            high_price=as_float(payload.get("high"), "high"),
+            low_price=as_float(payload.get("low"), "low"),
+            close_price=as_float(payload.get("close"), "close"),
         )
-    return markets
+    except (RuntimeError, ValueError):
+        return None
 
 
-def find_market(markets: list[MarketInfo], symbol: str) -> MarketInfo:
-    wanted = symbol.upper()
-    for market in markets:
-        if market.symbol == wanted:
-            if market.status != "active":
-                raise RuntimeError(f"Контракт {wanted} сейчас неактивен.")
-            return market
-    known = ", ".join(sorted(KNOWN_SYMBOLS))
-    raise RuntimeError(f"Тикер {wanted} не найден. Доступные тикеры плана: {known}")
+def read_candle_disk_cache(market_id: int) -> list[Candle]:
+    path = candle_cache_path(market_id)
+    if not path.exists():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    raw_candles = payload.get("candles")
+    if not isinstance(raw_candles, list):
+        return []
+    candles: list[Candle] = []
+    for item in raw_candles:
+        candle = candle_from_payload(item)
+        if candle is not None:
+            candles.append(candle)
+    candles.sort(key=lambda candle: candle.open_time)
+    return candles
 
 
-def parse_candle_time(raw_time: object) -> datetime:
-    timestamp = as_int(raw_time, "t")
-    if timestamp > 10_000_000_000:
-        timestamp = timestamp // 1000
-    return datetime.fromtimestamp(timestamp, tz=timezone.utc)
+def write_candle_disk_cache(market_id: int, candles: list[Candle]) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = candle_cache_path(market_id)
+    tmp_path = path.with_suffix(".tmp")
+    payload = {
+        "market_id": market_id,
+        "resolution": "4h",
+        "candles": [candle_to_payload(candle) for candle in candles],
+    }
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp_path.replace(path)
 
 
-def load_mark_candles(market_id: int) -> list[Candle]:
+def merge_candles(old: list[Candle], new: list[Candle]) -> list[Candle]:
+    by_time: dict[datetime, Candle] = {}
+    for candle in old:
+        by_time[candle.open_time] = candle
+    for candle in new:
+        by_time[candle.open_time] = candle
+    merged = list(by_time.values())
+    merged.sort(key=lambda candle: candle.open_time)
+    return merged[-CANDLE_LIMIT:]
+
+
+def candle_cache_has_gap(candles: list[Candle], now_utc: datetime) -> bool:
+    if len(candles) < SMA_SLOW_PERIOD + 1:
+        return True
+    last_open = candles[-1].open_time
+    current_open = candle_bucket_start(now_utc)
+    return last_open < current_open - FOUR_HOURS
+
+
+def fetch_mark_candles(market_id: int, count_back: int) -> list[Candle]:
     end_ts = int(datetime.now(tz=timezone.utc).timestamp())
-    start_ts = end_ts - CANDLE_LIMIT * 4 * 3600
+    start_ts = end_ts - count_back * 4 * 3600
     payload = fetch_json(
         "/api/v1/markPriceCandles",
         {
@@ -274,7 +362,7 @@ def load_mark_candles(market_id: int) -> list[Candle]:
             "resolution": "4h",
             "start_timestamp": str(start_ts),
             "end_timestamp": str(end_ts),
-            "count_back": str(CANDLE_LIMIT),
+            "count_back": str(count_back),
         },
     )
     raw_candles = payload.get("c")
@@ -297,7 +385,96 @@ def load_mark_candles(market_id: int) -> list[Candle]:
     return candles
 
 
+def load_markets() -> list[MarketInfo]:
+    global _market_cache
+    global _market_cache_at
+    now_utc = datetime.now(tz=timezone.utc)
+    with CACHE_LOCK:
+        if _market_cache is not None and cache_fresh(_market_cache_at, MARKET_MEMORY_TTL, now_utc):
+            return list(_market_cache)
+    payload = fetch_json("/api/v1/orderBookDetails", {"filter": "perp"})
+    raw_markets = payload.get("order_book_details")
+    if not isinstance(raw_markets, list):
+        raise RuntimeError("В ответе Lighter нет списка контрактов.")
+    markets: list[MarketInfo] = []
+    for item in raw_markets:
+        if not isinstance(item, dict):
+            continue
+        symbol_raw = item.get("symbol")
+        if not isinstance(symbol_raw, str):
+            continue
+        markets.append(
+            MarketInfo(
+                symbol=symbol_raw.upper(),
+                market_id=as_int(item.get("market_id"), "market_id"),
+                status=as_str(item.get("status"), "status") if isinstance(item.get("status"), str) else "",
+                mark_price=as_float(item.get("mark_price"), "mark_price"),
+                daily_quote_volume=as_float(
+                    item.get("daily_quote_token_volume"), "daily_quote_token_volume"
+                ),
+            )
+        )
+    with CACHE_LOCK:
+        _market_cache = markets
+        _market_cache_at = now_utc
+    return list(markets)
+
+
+def find_market(markets: list[MarketInfo], symbol: str) -> MarketInfo:
+    wanted = symbol.upper()
+    for market in markets:
+        if market.symbol == wanted:
+            if market.status != "active":
+                raise RuntimeError(f"Контракт {wanted} сейчас неактивен.")
+            return market
+    known = ", ".join(sorted(KNOWN_SYMBOLS))
+    raise RuntimeError(f"Тикер {wanted} не найден. Доступные тикеры плана: {known}")
+
+
+def parse_candle_time(raw_time: object) -> datetime:
+    timestamp = as_int(raw_time, "t")
+    if timestamp > 10_000_000_000:
+        timestamp = timestamp // 1000
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc)
+
+
+def load_mark_candles(market_id: int) -> list[Candle]:
+    now_utc = datetime.now(tz=timezone.utc)
+    with CACHE_LOCK:
+        memory_candles = _candle_memory.get(market_id)
+        memory_at = _candle_memory_at.get(market_id)
+        if memory_candles is not None and cache_fresh(memory_at, CANDLE_MEMORY_TTL, now_utc):
+            return list(memory_candles)
+        disk_candles = read_candle_disk_cache(market_id)
+
+    if candle_cache_has_gap(disk_candles, now_utc):
+        candles = fetch_mark_candles(market_id, CANDLE_LIMIT)
+    else:
+        recent = fetch_mark_candles(market_id, RECENT_CANDLE_COUNT)
+        candles = merge_candles(disk_candles, recent)
+
+    with CACHE_LOCK:
+        write_candle_disk_cache(market_id, candles)
+        _candle_memory[market_id] = candles
+        _candle_memory_at[market_id] = now_utc
+    return list(candles)
+
+
 def load_funding(market_id: int) -> FundingInfo | None:
+    now_utc = datetime.now(tz=timezone.utc)
+    with CACHE_LOCK:
+        if market_id in _funding_memory and cache_fresh(
+            _funding_memory_at.get(market_id), FUNDING_MEMORY_TTL, now_utc
+        ):
+            return _funding_memory[market_id]
+    funding = fetch_funding(market_id)
+    with CACHE_LOCK:
+        _funding_memory[market_id] = funding
+        _funding_memory_at[market_id] = now_utc
+    return funding
+
+
+def fetch_funding(market_id: int) -> FundingInfo | None:
     end_ts = int(datetime.now(tz=timezone.utc).timestamp())
     start_ts = end_ts - 6 * 3600
     payload = fetch_json(
@@ -406,12 +583,50 @@ def build_snapshot(symbol: str, candles: list[Candle], now_utc: datetime) -> Tre
     )
 
 
+APPROVED_RISK = {
+    "US100": RiskPlan(16, 4.0, 2.0, "утверждено"),
+    "SPY": RiskPlan(16, 4.0, 2.0, "утверждено"),
+    "NVDA": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "AMD": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "INTC": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "TSLA": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "ANT": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "SPCX": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "BTC": RiskPlan(4, 4.0, 2.0, "утверждено"),
+    "GRAM": RiskPlan(4, 6.0, 3.0, "утверждено"),
+}
+# Стоп = max(половина медианы диапазона 24ч, 1.5 × ATR 4ч) по свечам на 29.12.2026.
+# Тейк = 2 × стоп. Плечо 4×, как рабочее правило недели для неиндексных активов.
+CALCULATED_RISK = {
+    "AAPL": RiskPlan(4, 1.0, 0.5, "рассчитано"),
+    "AMZN": RiskPlan(4, 1.2, 0.6, "рассчитано"),
+    "ETH": RiskPlan(4, 4.8, 2.4, "рассчитано"),
+    "XAU": RiskPlan(4, 1.4, 0.7, "рассчитано"),
+    "XAG": RiskPlan(4, 2.8, 1.4, "рассчитано"),
+    "PAXG": RiskPlan(4, 1.4, 0.7, "рассчитано"),
+    "XPT": RiskPlan(4, 3.0, 1.5, "рассчитано"),
+    "WTI": RiskPlan(4, 2.6, 1.3, "рассчитано"),
+    "BRENTOIL": RiskPlan(4, 2.6, 1.3, "рассчитано"),
+    "NATGAS": RiskPlan(4, 4.8, 2.4, "рассчитано"),
+    "XCU": RiskPlan(4, 2.4, 1.2, "рассчитано"),
+    "EURUSD": RiskPlan(4, 0.4, 0.2, "рассчитано"),
+}
+
+
+def risk_plan(symbol: str) -> RiskPlan:
+    if symbol in APPROVED_RISK:
+        return APPROVED_RISK[symbol]
+    if symbol in CALCULATED_RISK:
+        return CALCULATED_RISK[symbol]
+    raise RuntimeError(f"Для {symbol} нет утверждённого или рассчитанного риск-плана.")
+
+
 def take_profit_pct(symbol: str) -> float:
-    return 6.0 if symbol == "GRAM" else 4.0
+    return risk_plan(symbol).take_profit_pct
 
 
 def stop_pct(symbol: str) -> float:
-    return 3.0 if symbol == "GRAM" else 2.0
+    return risk_plan(symbol).stop_pct
 
 
 def is_stock_like(symbol: str) -> bool:
@@ -687,6 +902,10 @@ def analyze_symbol(
         short_for=count_votes(checks, "short")[0],
         short_against=count_votes(checks, "short")[1],
         strategy_count=len(checks),
+        leverage=risk_plan(symbol).leverage,
+        take_profit_pct=risk_plan(symbol).take_profit_pct,
+        stop_pct=risk_plan(symbol).stop_pct,
+        risk_source=risk_plan(symbol).source,
         candles=build_chart_points(candles, now_utc),
         checks=checks,
         groups=group_checks(checks),
@@ -710,10 +929,11 @@ def extra_notes(symbol: str, market: MarketInfo, funding: FundingInfo | None) ->
     if market.daily_quote_volume < GRAM_THIN_VOLUME_USD:
         volume_note += " Рынок тонкий, стоп может исполниться с проскальзыванием."
     notes.append(volume_note)
-    if symbol != "GRAM":
-        notes.append(
-            "Тейк и стоп для фильтров пока общие: +4% / −2%, кроме GRAM."
-        )
+    plan = risk_plan(symbol)
+    notes.append(
+        f"Риск-план ({plan.source}): плечо {plan.leverage}×, "
+        f"тейк +{plan.take_profit_pct:.1f}%, стоп −{plan.stop_pct:.1f}%."
+    )
     return notes
 
 

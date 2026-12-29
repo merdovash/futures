@@ -110,6 +110,14 @@
     .price { font-variant-numeric: tabular-nums; }
     .up { color: var(--green); }
     .down { color: var(--red); }
+    .long { color: var(--green); }
+    .short { color: var(--red); }
+    .neutral { color: var(--text); }
+    .watch-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
     .chart-wrap { padding: 16px; }
     canvas {
       width: 100%;
@@ -262,9 +270,9 @@
       return `${voteText("Лонг", item.long_for, item.long_against, total)}. ${voteText("Шорт", item.short_for, item.short_against, total)}`;
     }
 
-    function sideClass(votesFor, votesAgainst) {
-      if (votesAgainst === 0 && votesFor > 0) return "ok";
-      if (votesFor === 0 && votesAgainst > 0) return "no";
+    function sideClass(side, votesFor, votesAgainst) {
+      if (votesAgainst === 0 && votesFor > 0) return side === "short" ? "short" : "long";
+      if (votesFor === 0 && votesAgainst > 0) return "neutral";
       return "mid";
     }
 
@@ -279,8 +287,8 @@
 
     function groupVoteHtml(group) {
       const total = group.strategy_count || 1;
-      const longCls = sideClass(group.long_for, group.long_against);
-      const shortCls = sideClass(group.short_for, group.short_against);
+      const longCls = sideClass("long", group.long_for, group.long_against);
+      const shortCls = sideClass("short", group.short_for, group.short_against);
       return `<span class="${longCls}">${voteText("Лонг", group.long_for, group.long_against, total)}</span>. <span class="${shortCls}">${voteText("Шорт", group.short_for, group.short_against, total)}</span>`;
     }
 
@@ -288,9 +296,9 @@
       return `<div class="tree-leaf">
         <div class="tree-leaf-name">${row.name}</div>
         <div class="tree-votes">
-          <span class="${row.long_ok ? "ok" : "no"}">Лонг: за ${row.long_for}, против ${row.long_against}</span>
+          <span class="${row.long_ok ? "long" : "neutral"}">Лонг: за ${row.long_for}, против ${row.long_against}</span>
           ·
-          <span class="${row.short_ok ? "ok" : "no"}">Шорт: за ${row.short_for}, против ${row.short_against}</span>
+          <span class="${row.short_ok ? "short" : "neutral"}">Шорт: за ${row.short_for}, против ${row.short_against}</span>
         </div>
         <div class="muted">${row.detail}</div>
       </div>`;
@@ -299,14 +307,26 @@
     function watchItemHtml(item) {
       const active = item.symbol === currentSymbol ? "active" : "";
       const total = item.strategy_count || 0;
+      const longCls = sideClass("long", item.long_for, item.long_against);
+      const shortCls = sideClass("short", item.short_for, item.short_against);
       return `<button class="watch-item ${active}" data-symbol="${item.symbol}" type="button">
-        <span><b>${item.symbol}</b><br><span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}</span>
+        <span>
+          <span class="watch-head"><b>${item.symbol}</b><span class="ready-dots">${assetReadyDots(item)}</span></span>
+          <span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}
+        </span>
         <span class="votes">
-          <span class="vote-line ${item.long_ready ? "ok" : ""}">Л за ${item.long_for} / против ${item.long_against}</span>
-          <span class="vote-line ${item.short_ready ? "ok" : ""}">Ш за ${item.short_for} / против ${item.short_against}</span>
+          <span class="vote-line ${longCls}">Л за ${item.long_for} / против ${item.long_against}</span>
+          <span class="vote-line ${shortCls}">Ш за ${item.short_for} / против ${item.short_against}</span>
           <span class="muted">из ${total}</span>
         </span>
       </button>`;
+    }
+
+    function assetReadyDots(item) {
+      const dots = [];
+      if (item.long_ready) dots.push('<i class="ready-dot long" title="Лонг по плану"></i>');
+      if (item.short_ready) dots.push('<i class="ready-dot short" title="Шорт по плану"></i>');
+      return dots.join("");
     }
 
     function groupReadyDots(items) {
@@ -361,6 +381,9 @@
         <div class="stat"><span class="muted">24ч</span><b>${signed(asset.change_24h_pct)}</b></div>
         <div class="stat"><span class="muted">SMA6 / SMA18</span><b>${fmt(asset.sma_fast, 5)} / ${fmt(asset.sma_slow, 5)}</b></div>
         <div class="stat"><span class="muted">Диапазон 24ч</span><b>${Number(asset.range_24h_pct).toFixed(2)}%</b></div>
+        <div class="stat"><span class="muted">Плечо (${asset.risk_source})</span><b>${asset.leverage}×</b></div>
+        <div class="stat"><span class="muted">Тейк-профит</span><b class="up">+${Number(asset.take_profit_pct).toFixed(1)}%</b></div>
+        <div class="stat"><span class="muted">Стоп-лосс</span><b class="down">−${Number(asset.stop_pct).toFixed(1)}%</b></div>
       `;
     }
 
@@ -371,7 +394,9 @@
       const shortText = voteText("Шорт", asset.short_for, asset.short_against, total);
       const longGate = asset.long_ready ? "все фильтры за лонг" : "лонг не собран";
       const shortGate = asset.short_ready ? "все фильтры за шорт" : "шорт не собран";
-      decisionEl.textContent = `${longText}. ${shortText}. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
+      const longDecisionCls = sideClass("long", asset.long_for, asset.long_against);
+      const shortDecisionCls = sideClass("short", asset.short_for, asset.short_against);
+      decisionEl.innerHTML = `<span class="${longDecisionCls}">${longText}</span>. <span class="${shortDecisionCls}">${shortText}</span>. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
       const groups = asset.groups || [];
       treeEl.innerHTML = groups.map((group) => `
         <details class="tree-group ${groupClass(group)}" open>
