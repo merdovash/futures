@@ -33,8 +33,18 @@ USUAL_FUNDING_PCT = 0.0032
 GRAM_THIN_VOLUME_USD = 2_000_000.0
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
 RISK_OVERRIDES_FILE = Path(__file__).resolve().parent / "risk_overrides.json"
+DISABLED_INDICATORS_FILE = Path(__file__).resolve().parent / "disabled_indicators.json"
 CACHE_LOCK = threading.Lock()
 RISK_LOCK = threading.Lock()
+INDICATOR_LOCK = threading.Lock()
+RELIABILITY_LOCK = threading.Lock()
+RELIABILITY_CANDLES = 180
+RELIABILITY_HORIZON = 6
+RELIABILITY_TTL = timedelta(minutes=30)
+RELIABILITY_CACHE_FILE = CACHE_DIR / "indicator_reliability.json"
+RELIABILITY_COMPUTE_LOCK = threading.Lock()
+_reliability_cache: dict[str, dict[str, object]] | None = None
+_reliability_cache_at: datetime | None = None
 MAX_LEVERAGE = 50
 MAX_RISK_PCT = 50.0
 
@@ -91,6 +101,19 @@ STRATEGY_GROUP_ORDER = (
     GROUP_CONTEXT,
     GROUP_CALENDAR,
 )
+INDICATOR_CATALOG: tuple[tuple[str, str], ...] = (
+    ("4ч свеча актива", GROUP_DIRECTION),
+    ("SMA6 / SMA18", GROUP_DIRECTION),
+    ("Три 4ч свечи", GROUP_DIRECTION),
+    ("Фильтр рынка", GROUP_MARKET),
+    ("Не догонять ход", GROUP_RISK),
+    ("Диапазон vs стоп", GROUP_RISK),
+    ("Край диапазона", GROUP_RISK),
+    ("Фандинг", GROUP_CONTEXT),
+    ("Объём контракта", GROUP_CONTEXT),
+    ("Календарь", GROUP_CALENDAR),
+)
+INDICATOR_NAMES = frozenset(name for name, _group in INDICATOR_CATALOG)
 RANGE_EDGE_SHARE = 0.20
 
 
@@ -767,6 +790,373 @@ def risk_plan(symbol: str) -> RiskPlan:
     return default_risk_plan(symbol)
 
 
+def load_disabled_indicators() -> frozenset[str]:
+    if not DISABLED_INDICATORS_FILE.exists():
+        return frozenset()
+    try:
+        payload = json.loads(DISABLED_INDICATORS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return frozenset()
+    if not isinstance(payload, dict):
+        return frozenset()
+    raw = payload.get("disabled")
+    if not isinstance(raw, list):
+        return frozenset()
+    disabled: set[str] = set()
+    for item in raw:
+        if isinstance(item, str) and item in INDICATOR_NAMES:
+            disabled.add(item)
+    if len(disabled) >= len(INDICATOR_CATALOG):
+        return frozenset()
+    return frozenset(disabled)
+
+
+def save_disabled_indicators(disabled: frozenset[str]) -> None:
+    ordered = [name for name, _group in INDICATOR_CATALOG if name in disabled]
+    payload = {"disabled": ordered}
+    tmp_path = DISABLED_INDICATORS_FILE.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(DISABLED_INDICATORS_FILE)
+
+
+@dataclass
+class ReliabilityScore:
+    hits: int
+    samples: int
+
+
+def fetch_funding_history(market_id: int, hours: int) -> list[FundingInfo]:
+    end_ts = int(datetime.now(tz=timezone.utc).timestamp())
+    start_ts = end_ts - hours * 3600
+    payload = fetch_json(
+        "/api/v1/fundings",
+        {
+            "market_id": str(market_id),
+            "resolution": "1h",
+            "start_timestamp": str(start_ts),
+            "end_timestamp": str(end_ts),
+            "count_back": str(hours),
+        },
+    )
+    raw_fundings = payload.get("fundings")
+    history: list[FundingInfo] = []
+    if not isinstance(raw_fundings, list):
+        return history
+    for item in raw_fundings:
+        if not isinstance(item, dict):
+            continue
+        timestamp = as_int(item.get("timestamp"), "timestamp")
+        if timestamp > 10_000_000_000:
+            timestamp = timestamp // 1000
+        direction = item.get("direction")
+        direction_text = direction if isinstance(direction, str) else ""
+        history.append(
+            FundingInfo(
+                rate_pct=as_float(item.get("rate"), "rate"),
+                direction=direction_text,
+                paid_at=datetime.fromtimestamp(timestamp, tz=timezone.utc),
+            )
+        )
+    history.sort(key=lambda item: item.paid_at)
+    return history
+
+
+def funding_at(history: list[FundingInfo], when: datetime) -> FundingInfo | None:
+    chosen: FundingInfo | None = None
+    for item in history:
+        if item.paid_at <= when:
+            chosen = item
+        else:
+            break
+    return chosen
+
+
+def candle_index_by_time(candles: list[Candle]) -> dict[datetime, int]:
+    indexed: dict[datetime, int] = {}
+    for index, candle in enumerate(candles):
+        indexed[candle.open_time] = index
+    return indexed
+
+
+def add_reliability_sample(
+    score: ReliabilityScore,
+    long_ok: bool,
+    short_ok: bool,
+    change_pct: float,
+    stop_pct_value: float,
+) -> None:
+    if long_ok and not short_ok:
+        score.samples += 1
+        if change_pct > 0.0:
+            score.hits += 1
+        return
+    if short_ok and not long_ok:
+        score.samples += 1
+        if change_pct < 0.0:
+            score.hits += 1
+        return
+    if not long_ok and not short_ok:
+        score.samples += 1
+        if abs(change_pct) >= stop_pct_value:
+            score.hits += 1
+
+
+def reliability_payload(score: ReliabilityScore) -> dict[str, object]:
+    if score.samples <= 0:
+        return {
+            "reliability_pct": None,
+            "reliability_samples": 0,
+        }
+    return {
+        "reliability_pct": round(100.0 * score.hits / float(score.samples), 1),
+        "reliability_samples": score.samples,
+    }
+
+
+def compute_indicator_reliability() -> dict[str, dict[str, object]]:
+    now_utc = datetime.now(tz=timezone.utc)
+    markets = load_markets()
+    candle_history: dict[str, list[Candle]] = {}
+    funding_history: dict[str, list[FundingInfo]] = {}
+    needed = list(WATCHLIST)
+    for symbol in ("US100", "SPY", "BTC"):
+        if symbol not in needed:
+            needed.append(symbol)
+    for symbol in needed:
+        try:
+            market = find_market(markets, symbol)
+            candles = fetch_mark_candles(market.market_id, RELIABILITY_CANDLES)
+            closed, _forming = split_closed_and_forming(candles, now_utc)
+        except RuntimeError:
+            continue
+        candle_history[symbol] = closed
+        if symbol in WATCHLIST:
+            try:
+                funding_history[symbol] = fetch_funding_history(
+                    market.market_id,
+                    RELIABILITY_CANDLES * 4,
+                )
+            except RuntimeError:
+                funding_history[symbol] = []
+    scores: dict[str, ReliabilityScore] = {}
+    for name, _group in INDICATOR_CATALOG:
+        scores[name] = ReliabilityScore(0, 0)
+    for symbol in WATCHLIST:
+        asset_candles = candle_history.get(symbol)
+        us100_candles = candle_history.get("US100")
+        spy_candles = candle_history.get("SPY")
+        btc_candles = candle_history.get("BTC")
+        if (
+            asset_candles is None
+            or us100_candles is None
+            or spy_candles is None
+            or btc_candles is None
+        ):
+            continue
+        us100_index = candle_index_by_time(us100_candles)
+        spy_index = candle_index_by_time(spy_candles)
+        btc_index = candle_index_by_time(btc_candles)
+        market = find_market(markets, symbol)
+        stop_value = stop_pct(symbol)
+        last_index = len(asset_candles) - RELIABILITY_HORIZON - 1
+        for index in range(SMA_SLOW_PERIOD - 1, last_index + 1):
+            candle = asset_candles[index]
+            us100_pos = us100_index.get(candle.open_time)
+            spy_pos = spy_index.get(candle.open_time)
+            btc_pos = btc_index.get(candle.open_time)
+            if us100_pos is None or spy_pos is None or btc_pos is None:
+                continue
+            if us100_pos < SMA_SLOW_PERIOD - 1 or spy_pos < SMA_SLOW_PERIOD - 1:
+                continue
+            if btc_pos < SMA_SLOW_PERIOD - 1:
+                continue
+            decision_at = candle.open_time + FOUR_HOURS
+            try:
+                snapshot = build_snapshot(symbol, asset_candles[: index + 1], decision_at)
+                us100 = build_snapshot("US100", us100_candles[: us100_pos + 1], decision_at)
+                spy = build_snapshot("SPY", spy_candles[: spy_pos + 1], decision_at)
+                btc = build_snapshot("BTC", btc_candles[: btc_pos + 1], decision_at)
+            except RuntimeError:
+                continue
+            future = asset_candles[index + RELIABILITY_HORIZON]
+            if candle.close_price == 0:
+                continue
+            change_pct = (future.close_price / candle.close_price - 1.0) * 100.0
+            calendar = calendar_block(symbol, decision_at)
+            funding = funding_at(funding_history.get(symbol, []), decision_at)
+            rows = evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding)
+            for row in rows:
+                if row.name == "Объём контракта":
+                    continue
+                score = scores.get(row.name)
+                if score is None:
+                    continue
+                add_reliability_sample(score, row.long_ok, row.short_ok, change_pct, stop_value)
+    payload: dict[str, dict[str, object]] = {}
+    for name, score in scores.items():
+        payload[name] = reliability_payload(score)
+    return payload
+
+
+def reliability_has_samples(payload: dict[str, dict[str, object]]) -> bool:
+    for score in payload.values():
+        samples = score.get("reliability_samples")
+        if isinstance(samples, int) and samples > 0:
+            return True
+    return False
+
+
+def read_reliability_disk_cache(now_utc: datetime) -> dict[str, dict[str, object]] | None:
+    if not RELIABILITY_CACHE_FILE.exists():
+        return None
+    try:
+        payload = json.loads(RELIABILITY_CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    saved_raw = payload.get("saved_at")
+    if not isinstance(saved_raw, str):
+        return None
+    try:
+        saved_at = datetime.fromisoformat(saved_raw)
+    except ValueError:
+        return None
+    if saved_at.tzinfo is None:
+        saved_at = saved_at.replace(tzinfo=timezone.utc)
+    if not cache_fresh(saved_at, RELIABILITY_TTL, now_utc):
+        return None
+    raw_scores = payload.get("scores")
+    if not isinstance(raw_scores, dict):
+        return None
+    scores: dict[str, dict[str, object]] = {}
+    for name, _group in INDICATOR_CATALOG:
+        item = raw_scores.get(name)
+        if not isinstance(item, dict):
+            return None
+        samples = item.get("reliability_samples")
+        pct = item.get("reliability_pct")
+        if not isinstance(samples, int):
+            return None
+        if pct is not None and not isinstance(pct, (int, float)):
+            return None
+        scores[name] = {
+            "reliability_pct": None if pct is None else float(pct),
+            "reliability_samples": samples,
+        }
+    if not reliability_has_samples(scores):
+        return None
+    return scores
+
+
+def write_reliability_disk_cache(
+    scores: dict[str, dict[str, object]],
+    saved_at: datetime,
+) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "saved_at": saved_at.isoformat(),
+        "scores": scores,
+    }
+    tmp_path = RELIABILITY_CACHE_FILE.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(RELIABILITY_CACHE_FILE)
+
+
+def remember_reliability(
+    scores: dict[str, dict[str, object]],
+    saved_at: datetime,
+) -> dict[str, dict[str, object]]:
+    global _reliability_cache
+    global _reliability_cache_at
+    with RELIABILITY_LOCK:
+        _reliability_cache = scores
+        _reliability_cache_at = saved_at
+        return dict(scores)
+
+
+def load_indicator_reliability() -> dict[str, dict[str, object]]:
+    now_utc = datetime.now(tz=timezone.utc)
+    with RELIABILITY_LOCK:
+        if (
+            _reliability_cache is not None
+            and cache_fresh(_reliability_cache_at, RELIABILITY_TTL, now_utc)
+        ):
+            return dict(_reliability_cache)
+    disk_scores = read_reliability_disk_cache(now_utc)
+    if disk_scores is not None:
+        return remember_reliability(disk_scores, now_utc)
+    with RELIABILITY_COMPUTE_LOCK:
+        now_utc = datetime.now(tz=timezone.utc)
+        with RELIABILITY_LOCK:
+            if (
+                _reliability_cache is not None
+                and cache_fresh(_reliability_cache_at, RELIABILITY_TTL, now_utc)
+            ):
+                return dict(_reliability_cache)
+        disk_scores = read_reliability_disk_cache(now_utc)
+        if disk_scores is not None:
+            return remember_reliability(disk_scores, now_utc)
+        try:
+            computed = compute_indicator_reliability()
+        except RuntimeError:
+            return {}
+        if not reliability_has_samples(computed):
+            return computed
+        saved_at = datetime.now(tz=timezone.utc)
+        write_reliability_disk_cache(computed, saved_at)
+        return remember_reliability(computed, saved_at)
+
+
+def indicators_settings_payload() -> dict[str, object]:
+    disabled = load_disabled_indicators()
+    reliability = load_indicator_reliability()
+    indicators: list[dict[str, object]] = []
+    for name, group in INDICATOR_CATALOG:
+        item: dict[str, object] = {
+            "name": name,
+            "group": group,
+            "enabled": name not in disabled,
+            "reliability_pct": None,
+            "reliability_samples": 0,
+        }
+        score = reliability.get(name)
+        if isinstance(score, dict):
+            item["reliability_pct"] = score.get("reliability_pct")
+            item["reliability_samples"] = score.get("reliability_samples")
+        indicators.append(item)
+    return {
+        "disabled": [name for name, _group in INDICATOR_CATALOG if name in disabled],
+        "indicators": indicators,
+    }
+
+
+def save_indicator_settings(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Нужен объект со списком disabled.")
+    raw = payload.get("disabled")
+    if not isinstance(raw, list):
+        raise RuntimeError("Нужен список disabled.")
+    disabled: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or item.strip() == "":
+            raise RuntimeError("Имя индикатора должно быть строкой.")
+        name = item.strip()
+        if name not in INDICATOR_NAMES:
+            raise RuntimeError(f"Неизвестный индикатор: {name}")
+        disabled.add(name)
+    if len(disabled) >= len(INDICATOR_CATALOG):
+        raise RuntimeError("Нужно оставить хотя бы один индикатор.")
+    with INDICATOR_LOCK:
+        save_disabled_indicators(frozenset(disabled))
+        return indicators_settings_payload()
+
+
+def enabled_checks(rows: list[CheckRow]) -> list[CheckRow]:
+    disabled = load_disabled_indicators()
+    return [row for row in rows if row.name not in disabled]
+
+
 def take_profit_pct(symbol: str) -> float:
     return risk_plan(symbol).take_profit_pct
 
@@ -1109,14 +1499,16 @@ def analyze_symbol(
 
     funding = load_funding(market.market_id)
     calendar = calendar_block(symbol, now_utc)
-    checks = evaluate_checks(
-        snapshot,
-        snapshot_cache["US100"],
-        snapshot_cache["SPY"],
-        snapshot_cache["BTC"],
-        calendar,
-        market,
-        funding,
+    checks = enabled_checks(
+        evaluate_checks(
+            snapshot,
+            snapshot_cache["US100"],
+            snapshot_cache["SPY"],
+            snapshot_cache["BTC"],
+            calendar,
+            market,
+            funding,
+        )
     )
     return AssetAnalysis(
         symbol=symbol,
@@ -1175,12 +1567,14 @@ def extra_notes(symbol: str, market: MarketInfo, funding: FundingInfo | None) ->
 
 
 def all_ok(rows: Iterable[CheckRow], side: str) -> bool:
+    seen = False
     for row in rows:
+        seen = True
         if side == "long" and not row.long_ok:
             return False
         if side == "short" and not row.short_ok:
             return False
-    return True
+    return seen
 
 
 def group_checks(rows: list[CheckRow]) -> list[StrategyGroup]:
@@ -1494,7 +1888,7 @@ def main(argv: list[str]) -> int:
         btc = build_snapshot("BTC", load_mark_candles(btc_market.market_id), now_utc)
         funding = load_funding(market.market_id)
         calendar = calendar_block(symbol, now_utc)
-        rows = evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding)
+        rows = enabled_checks(evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding))
         notes = extra_notes(symbol, market, funding)
         print_report(snapshot, rows, notes, now_utc)
     except RuntimeError as error:

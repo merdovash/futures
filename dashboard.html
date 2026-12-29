@@ -3,7 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10141c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Фильтры">
   <title>Дашборд фильтров плана</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <style>
     :root {
       --bg: #10141c;
@@ -44,7 +52,55 @@
       gap: 8px;
       align-items: center;
     }
-    .icon-btn.menu-btn { display: none; }
+    .trade-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin: 0 0 14px;
+    }
+    .trade-bar[hidden] { display: none; }
+    .trade-bar button.long {
+      background: rgba(61, 190, 122, 0.18);
+      border-color: rgba(61, 190, 122, 0.7);
+      color: var(--green);
+    }
+    .trade-bar button.short {
+      background: rgba(226, 91, 91, 0.18);
+      border-color: rgba(226, 91, 91, 0.7);
+      color: var(--red);
+    }
+    .trade-bar button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .trade-preview {
+      display: grid;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .trade-preview-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
+    .icon-btn.menu-btn {
+      display: none;
+      position: relative;
+      overflow: visible;
+    }
+    .menu-ready-dots {
+      position: absolute;
+      top: -3px;
+      right: -4px;
+      gap: 3px;
+      pointer-events: none;
+    }
+    .menu-ready-dots .ready-dot {
+      width: 8px;
+      height: 8px;
+    }
     .header-selected {
       display: none;
       font-size: 18px;
@@ -126,6 +182,35 @@
       border-top: 1px solid var(--line);
       font-size: 13px;
     }
+    .open-list {
+      display: grid;
+      gap: 6px;
+      margin: 0 0 14px;
+    }
+    .open-list[hidden] { display: none; }
+    .fee-ledger { margin: 0 0 14px; }
+    .fee-ledger h2 { margin: 0 0 8px; font-size: 16px; }
+    .fee-row {
+      display: grid;
+      grid-template-columns: 70px 70px 1fr 90px 90px 90px;
+      gap: 8px;
+      padding: 8px 0;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .open-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 90px 70px 90px 1fr;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      font-size: 13px;
+      text-align: left;
+    }
     .settings-form {
       display: flex;
       flex-wrap: wrap;
@@ -152,6 +237,53 @@
       display: grid;
       gap: 6px;
       margin-top: 8px;
+    }
+    .indicator-settings {
+      display: grid;
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .indicator-settings h3 {
+      margin: 0;
+      font-size: 16px;
+    }
+    .indicator-toggle-group {
+      display: grid;
+      gap: 6px;
+    }
+    .indicator-toggle-group h4 {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .indicator-toggle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #141a24;
+      font-size: 13px;
+    }
+    .indicator-toggle input {
+      width: 16px;
+      height: 16px;
+    }
+    .indicator-toggle-name { flex: 1; min-width: 0; }
+    .indicator-reliability {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      text-align: right;
+    }
+    .indicator-reliability.high { color: var(--green); }
+    .indicator-reliability.low { color: var(--red); }
+    .indicator-reliability-samples {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
     }
     .fee-history-row {
       display: grid;
@@ -275,12 +407,142 @@
       font-weight: 500;
     }
     .stat.profit,
-    .stat.risk {
+    .stat.risk,
+    .stat.position {
       cursor: pointer;
       text-align: left;
       width: 100%;
       color: inherit;
       font: inherit;
+    }
+    .position-sheet {
+      width: min(420px, 100%);
+      padding: 0;
+      overflow: hidden;
+      border-radius: 22px;
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(106, 167, 255, 0.12), transparent 46%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border: 1px solid rgba(147, 160, 181, 0.22);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.48);
+    }
+    .position-sheet.side-long {
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(61, 190, 122, 0.16), transparent 48%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border-color: rgba(61, 190, 122, 0.28);
+    }
+    .position-sheet.side-short {
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(226, 91, 91, 0.16), transparent 48%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border-color: rgba(226, 91, 91, 0.28);
+    }
+    .position-sheet h3 {
+      margin: 2px 0 10px;
+      font-size: 30px;
+      letter-spacing: -0.03em;
+    }
+    .position-close {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font-size: 20px;
+      line-height: 1;
+    }
+    .position-sheet-head { padding: 22px 22px 8px; }
+    .position-kicker {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .position-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .position-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(147, 160, 181, 0.18);
+    }
+    .position-pill.long { color: var(--green); border-color: rgba(61, 190, 122, 0.4); background: rgba(61, 190, 122, 0.12); }
+    .position-pill.short { color: var(--red); border-color: rgba(226, 91, 91, 0.4); background: rgba(226, 91, 91, 0.12); }
+    .position-hero {
+      margin: 8px 22px 14px;
+      padding: 16px 18px;
+      border-radius: 18px;
+      background: rgba(8, 11, 16, 0.38);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+    }
+    .position-hero span { display: block; color: var(--muted); font-size: 12px; }
+    .position-hero b {
+      display: block;
+      margin-top: 4px;
+      font-size: 34px;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .position-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 0 22px;
+    }
+    .position-metric {
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(8, 11, 16, 0.34);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+    }
+    .position-metric .label {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .position-metric .value {
+      display: block;
+      margin-top: 6px;
+      font-size: 18px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .position-metric .sub {
+      display: block;
+      margin-top: 3px;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .position-meta {
+      display: grid;
+      gap: 8px;
+      padding: 16px 22px 22px;
+    }
+    .position-meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 0;
+      border-top: 1px solid rgba(147, 160, 181, 0.1);
+      font-size: 13px;
+    }
+    .position-meta-row span { color: var(--muted); }
+    .position-meta-row b {
+      font-weight: 600;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
     }
     .risk-form {
       display: grid;
@@ -387,7 +649,7 @@
       align-items: center;
       justify-content: center;
       padding: 20px;
-      z-index: 20;
+      z-index: 40;
     }
     .card-backdrop[hidden] { display: none; }
     .indicator-card {
@@ -430,6 +692,10 @@
       canvas { height: 340px; }
       .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-trade { grid-template-columns: 1fr 1fr; }
+      .open-row { grid-template-columns: 1fr 1fr; }
+      .position-hero b { font-size: 30px; }
+      .position-sheet h3 { font-size: 26px; }
+      .fee-row { grid-template-columns: 1fr 1fr; }
       .fee-history-row { grid-template-columns: 1fr; }
       .icon-btn.menu-btn { display: inline-flex; }
       .header-selected { display: block; }
@@ -466,6 +732,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/>
         </svg>
+        <span class="ready-dots menu-ready-dots" id="menu-ready-dots"></span>
       </button>
       <div>
         <h1>Дашборд фильтров плана</h1>
@@ -474,6 +741,8 @@
       </div>
     </div>
     <div class="header-actions">
+      <button id="pwa-install" type="button" hidden>На экран</button>
+      <button id="walt-connect" type="button">Подключить Walt</button>
       <button id="refresh" type="button">Обновить</button>
       <button class="icon-btn" id="settings-open" type="button" title="Настройки" aria-label="Настройки">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -487,7 +756,19 @@
     <aside class="panel" id="watchlist"></aside>
     <main class="chart-wrap">
       <div id="error" class="error" hidden></div>
+      <div class="trade-bar" id="trade-bar">
+        <div class="muted" id="walt-status">Walt не подключён.</div>
+        <button id="trade-long" class="long" type="button">Открыть лонг</button>
+        <button id="trade-short" class="short" type="button">Открыть шорт</button>
+        <button id="trade-close" type="button" hidden>Закрыть позицию</button>
+      </div>
       <div class="stats" id="stats"></div>
+      <div class="open-list" id="open-list" hidden></div>
+      <section class="fee-ledger" id="fee-ledger">
+        <h2>Сверка комиссии</h2>
+        <div class="muted" id="fee-ledger-summary">Сделки ещё не записаны в базу.</div>
+        <div id="fee-ledger-rows"></div>
+      </section>
       <canvas id="chart" width="1100" height="460"></canvas>
       <div class="legend">
         <span><i class="swatch" style="background:#3dbe7a"></i>рост</span>
@@ -526,6 +807,11 @@
       </form>
       <div class="muted">При смене ставки старая запись остаётся. Для прошлой операции берётся ставка на её дату.</div>
       <div class="fee-history" id="fee-history"></div>
+      <section class="indicator-settings">
+        <h3>Индикаторы</h3>
+        <div class="muted">Выключенный индикатор не голосует и не входит в сборку лонга или шорта. Надёжность — доля совпадений голоса с ходом цены за следующие 24 часа. Если индикатор запретил обе стороны, совпадением считается ход не меньше стопа. У объёма истории нет.</div>
+        <div id="indicator-settings"></div>
+      </section>
     </aside>
   </div>
   <div class="card-backdrop" id="risk-card" hidden>
@@ -550,21 +836,49 @@
       </form>
     </div>
   </div>
+  <div class="card-backdrop" id="trade-card" hidden>
+    <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="trade-card-title">
+      <button class="card-close" id="trade-card-close" type="button">Закрыть</button>
+      <h3 id="trade-card-title">Подтверждение сделки</h3>
+      <div class="muted" id="trade-card-params"></div>
+      <div class="trade-preview">
+        <p id="trade-card-summary"></p>
+        <div class="muted" id="trade-card-note">Проверьте инструмент, сторону, маржу, плечо, тейк и стоп. Исполнение начнётся только после подтверждения.</div>
+      </div>
+      <div class="trade-preview-actions">
+        <button id="trade-card-cancel" type="button">Отмена</button>
+        <button id="trade-card-confirm" type="button">Подтвердить</button>
+      </div>
+    </div>
+  </div>
   <div class="card-backdrop" id="position-card" hidden>
-    <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="position-card-title">
-      <button class="card-close" id="position-card-close" type="button">Закрыть</button>
-      <h3 id="position-card-title"></h3>
-      <div class="muted" id="position-card-side"></div>
-      <h4>Текущий доход</h4>
-      <p id="position-card-pnl"></p>
-      <h4>Вход</h4>
-      <p id="position-card-entry"></p>
-      <h4>Размер и маржа</h4>
-      <p id="position-card-size"></p>
-      <h4>Ликвидация и фандинг</h4>
-      <p id="position-card-risk"></p>
-      <h4>Тейк и стоп</h4>
-      <p id="position-card-close-levels"></p>
+    <div class="indicator-card position-sheet" id="position-sheet" role="dialog" aria-modal="true" aria-labelledby="position-card-title">
+      <button class="position-close" id="position-card-close" type="button" aria-label="Закрыть">×</button>
+      <div class="position-sheet-head">
+        <div class="position-kicker">Открытая позиция</div>
+        <h3 id="position-card-title"></h3>
+        <div class="position-pills">
+          <span class="position-pill" id="position-card-side"></span>
+          <span class="position-pill" id="position-card-status"></span>
+          <span class="position-pill" id="position-card-leverage"></span>
+        </div>
+      </div>
+      <div class="position-hero">
+        <span>Доход после комиссии</span>
+        <b id="position-card-net"></b>
+      </div>
+      <div class="position-metrics" id="position-card-decision"></div>
+      <div class="position-meta" id="position-card-meta"></div>
+    </div>
+  </div>
+  <div class="card-backdrop" id="pwa-help" hidden>
+    <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="pwa-help-title">
+      <button class="card-close" id="pwa-help-close" type="button">Закрыть</button>
+      <h3 id="pwa-help-title">Установка на экран</h3>
+      <p id="pwa-help-text"></p>
+      <p class="muted" id="pwa-help-extra"></p>
+      <p><a id="pwa-help-https" href="#">Открыть HTTPS-адрес</a></p>
+      <p><a id="pwa-help-ca" href="/pwa-ca.crt">Скачать сертификат</a></p>
     </div>
   </div>
   <div class="card-backdrop" id="indicator-card" hidden>
@@ -589,6 +903,10 @@
   <script>
     const watchlistEl = document.getElementById("watchlist");
     const statsEl = document.getElementById("stats");
+    const openListEl = document.getElementById("open-list");
+    const feeLedgerSummaryEl = document.getElementById("fee-ledger-summary");
+    const feeLedgerRowsEl = document.getElementById("fee-ledger-rows");
+    let ledger = null;
     const treeEl = document.getElementById("tree");
     const notesEl = document.getElementById("notes");
     const opsStatsEl = document.getElementById("ops-stats");
@@ -601,6 +919,7 @@
     const settingsCurrentEl = document.getElementById("settings-current");
     const feePercentEl = document.getElementById("fee-percent");
     const feeHistoryEl = document.getElementById("fee-history");
+    const indicatorSettingsEl = document.getElementById("indicator-settings");
     const feeFormEl = document.getElementById("fee-form");
     const settingsStackEl = document.getElementById("settings-stack");
     const headerSelectedEl = document.getElementById("header-selected");
@@ -612,6 +931,17 @@
     const riskLeverageEl = document.getElementById("risk-leverage");
     const riskTakeProfitEl = document.getElementById("risk-take-profit");
     const riskStopEl = document.getElementById("risk-stop");
+    const tradeBarEl = document.getElementById("trade-bar");
+    const waltStatusEl = document.getElementById("walt-status");
+    const waltConnectEl = document.getElementById("walt-connect");
+    const tradeLongEl = document.getElementById("trade-long");
+    const tradeShortEl = document.getElementById("trade-short");
+    const tradeCloseEl = document.getElementById("trade-close");
+    const tradeCardEl = document.getElementById("trade-card");
+    const tradeCardTitleEl = document.getElementById("trade-card-title");
+    const tradeCardParamsEl = document.getElementById("trade-card-params");
+    const tradeCardSummaryEl = document.getElementById("trade-card-summary");
+    const tradeCardConfirmEl = document.getElementById("trade-card-confirm");
     const statusEl = document.getElementById("status");
     const errorEl = document.getElementById("error");
     const titleEl = document.getElementById("asset-title");
@@ -619,13 +949,20 @@
     const canvas = document.getElementById("chart");
     const ctx = canvas.getContext("2d");
     const positionCardEl = document.getElementById("position-card");
+    const positionSheetEl = document.getElementById("position-sheet");
     const positionCardTitleEl = document.getElementById("position-card-title");
     const positionCardSideEl = document.getElementById("position-card-side");
-    const positionCardPnlEl = document.getElementById("position-card-pnl");
-    const positionCardEntryEl = document.getElementById("position-card-entry");
-    const positionCardSizeEl = document.getElementById("position-card-size");
-    const positionCardRiskEl = document.getElementById("position-card-risk");
-    const positionCardCloseEl = document.getElementById("position-card-close-levels");
+    const positionCardStatusEl = document.getElementById("position-card-status");
+    const positionCardLeverageEl = document.getElementById("position-card-leverage");
+    const positionCardNetEl = document.getElementById("position-card-net");
+    const positionCardDecisionEl = document.getElementById("position-card-decision");
+    const positionCardMetaEl = document.getElementById("position-card-meta");
+    let openPositionSymbol = "";
+    const pwaHelpEl = document.getElementById("pwa-help");
+    const pwaHelpTextEl = document.getElementById("pwa-help-text");
+    const pwaHelpExtraEl = document.getElementById("pwa-help-extra");
+    const pwaHelpHttpsEl = document.getElementById("pwa-help-https");
+    const pwaHelpCaEl = document.getElementById("pwa-help-ca");
     const indicatorCardEl = document.getElementById("indicator-card");
     const indicatorCardTitleEl = document.getElementById("indicator-card-title");
     const indicatorCardGroupEl = document.getElementById("indicator-card-group");
@@ -640,6 +977,11 @@
     let viewMode = "chart";
     let tradeStats = null;
     let openIndicatorName = "";
+    let waltStatus = { connected: false, can_trade: false, balance_usdt: null, issues: [] };
+    let pendingPreviewId = "";
+    let tradeBusy = false;
+    const overlayStack = [];
+    let overlayHistoryIgnore = 0;
     const INDICATOR_HELP = {
       "4ч свеча актива": {
         summary: "Направление последней закрытой 4-часовой свечи.",
@@ -856,8 +1198,7 @@
     }
 
     function closeIndicatorCard() {
-      openIndicatorName = "";
-      indicatorCardEl.hidden = true;
+      hideOverlay("indicator", false);
     }
 
     function openIndicatorCard(name) {
@@ -874,7 +1215,9 @@
       indicatorCardShortEl.textContent = help.shortRule;
       indicatorCardWeakEl.textContent = help.weak;
       indicatorCardTpSlEl.innerHTML = `${tpSlMarkHtml(help)} ${help.tpSlNote || ""}`;
+      const wasOpen = !indicatorCardEl.hidden;
       indicatorCardEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("indicator");
     }
 
     function renderLeaf(row) {
@@ -912,6 +1255,61 @@
       return "";
     }
 
+    function openPositions() {
+      return watchItems.filter((item) => item.position && item.position.side);
+    }
+
+    function positionStatusText(status) {
+      if (status === "open") return "открыта";
+      if (status === "closed") return "закрыта";
+      if (!status) return "открыта";
+      return String(status);
+    }
+
+    function positionStatusLine(position) {
+      if (!position || !position.side) return "Сделка не открыта.";
+      const sideText = position.side === "short" ? "шорт" : "лонг";
+      return `Сделка ${positionStatusText(position.status)}: ${sideText}. ${pnlText(position)}.`;
+    }
+
+    function openRowHtml(item) {
+      const position = item.position;
+      const sideText = position.side === "short" ? "шорт" : "лонг";
+      return `<button class="open-row ${position.side}" data-symbol="${item.symbol}" type="button">
+        <b>${item.symbol}</b>
+        <span class="${position.side}">${sideText}</span>
+        <span>${positionStatusText(position.status)}</span>
+        <span class="${pnlClass(position)}">${pnlText(position)}</span>
+      </button>`;
+    }
+
+    function renderOpenList() {
+      if (viewMode !== "all-stats") {
+        openListEl.hidden = true;
+        openListEl.innerHTML = "";
+        return;
+      }
+      const positions = openPositions();
+      openListEl.hidden = false;
+      if (!positions.length) {
+        openListEl.innerHTML = '<div class="muted">Открытых сделок нет.</div>';
+        return;
+      }
+      openListEl.innerHTML = positions.map(openRowHtml).join("");
+    }
+
+    function positionStatHtml(position) {
+      if (!position || !position.side) {
+        return `<div class="stat"><span class="muted">Сделка</span><b>не открыта</b></div>`;
+      }
+      const sideText = position.side === "short" ? "шорт" : "лонг";
+      return `<button class="stat position" type="button" data-open-position="${position.symbol}">
+        <span class="muted">Сделка</span>
+        <b class="${position.side}">${positionStatusText(position.status)}, ${sideText}</b>
+        <span class="margin-pct ${pnlClass(position)}">${pnlText(position)}</span>
+      </button>`;
+    }
+
     function positionChipHtml(item) {
       const position = item.position;
       if (!position || !position.side) return "";
@@ -919,16 +1317,80 @@
       return `<button class="position-chip ${position.side}" data-position-symbol="${item.symbol}" type="button">позиция ${sideText} <span class="${pnlClass(position)}">${pnlText(position)}</span></button>`;
     }
 
-    function closeLevelsText(autoClose) {
-      if (!autoClose) return "Тейк и стоп не выставлены.";
-      const takeProfit = autoClose.take_profit_price || autoClose.takeProfitPrice || autoClose.tp;
-      const stopLoss = autoClose.stop_loss_price || autoClose.stopLossPrice || autoClose.sl;
-      if (!takeProfit && !stopLoss) return "Уровни тейка и стопа в снимке не разобраны.";
-      return `Тейк: ${takeProfit || "нет"}. Стоп: ${stopLoss || "нет"}.`;
+    function autoClosePrice(autoClose, keys) {
+      if (!autoClose) return "";
+      for (const key of keys) {
+        if (autoClose[key]) return autoClose[key];
+      }
+      return "";
+    }
+
+    function closeLevels(autoClose) {
+      return {
+        takeProfit: autoClosePrice(autoClose, ["take_profit_price", "takeProfitPrice", "tp"]),
+        stopLoss: autoClosePrice(autoClose, ["stop_loss_price", "stopLossPrice", "sl"]),
+      };
+    }
+
+    function signedMoney(value) {
+      if (value === null || value === undefined || value === "") return "н/д";
+      const number = Number(value);
+      if (Number.isNaN(number)) return "н/д";
+      const sign = number > 0 ? "+" : "";
+      return `${sign}${number.toFixed(2)} $`;
+    }
+
+    function moneyTone(value) {
+      if (value === null || value === undefined || value === "") return "";
+      const number = Number(value);
+      if (number > 0) return "up";
+      if (number < 0) return "down";
+      return "";
+    }
+
+    function growthText(position) {
+      if (position.growth_pct === null || position.growth_pct === undefined) return "н/д";
+      const pct = Number(position.growth_pct);
+      const sign = pct > 0 ? "+" : "";
+      return `${sign}${pct.toFixed(2)}%`;
+    }
+
+    function growthClass(position) {
+      if (position.growth_pct === null || position.growth_pct === undefined) return "";
+      const pct = Number(position.growth_pct);
+      if (pct > 0) return "up";
+      if (pct < 0) return "down";
+      return "";
+    }
+
+    function netPnlText(position) {
+      return signedMoney(position.pnl_after_fee);
+    }
+
+    function netPnlClass(position) {
+      return moneyTone(position.pnl_after_fee);
+    }
+
+    function breakEvenLabel(position) {
+      return position.side === "short" ? "Макс. цена безубыточности" : "Мин. цена безубыточности";
+    }
+
+    function positionMetricHtml(label, value, cls, sub, subCls) {
+      const subHtml = sub ? `<span class="sub ${subCls || ""}">${sub}</span>` : "";
+      return `<div class="position-metric">
+        <span class="label">${label}</span>
+        <b class="value ${cls || ""}">${value}</b>
+        ${subHtml}
+      </div>`;
+    }
+
+    function positionMetaRow(label, value) {
+      return `<div class="position-meta-row"><span>${label}</span><b>${value}</b></div>`;
     }
 
     function closePositionCard() {
-      positionCardEl.hidden = true;
+      openPositionSymbol = "";
+      hideOverlay("position", false);
     }
 
     function openPositionCard(symbol) {
@@ -936,15 +1398,43 @@
       if (!item || !item.position) return;
       const position = item.position;
       const sideText = position.side === "short" ? "шорт" : "лонг";
-      positionCardTitleEl.textContent = `${position.symbol}: открытая позиция`;
-      positionCardSideEl.textContent = `${sideText}, статус ${position.status || "open"}`;
-      positionCardPnlEl.textContent = `${pnlText(position)}. Цена сейчас ${fmt(position.mark_price, 5)}, вход ${position.avg_entry_price || "нет"}.`;
-      positionCardPnlEl.className = pnlClass(position);
-      positionCardEntryEl.textContent = `Цена входа ${position.avg_entry_price || "нет"}, плечо ${position.leverage || "нет"}×.`;
-      positionCardSizeEl.textContent = `Размер ${position.value_base || "нет"}, маржа ${position.margin_quote || "нет"} USDT.`;
-      positionCardRiskEl.textContent = `Ликвидация ${position.liquidation_price || "нет"}. Фандинг по позиции ${position.funding_paid_quote || "нет"}.`;
-      positionCardCloseEl.textContent = closeLevelsText(position.auto_close);
+      const levels = closeLevels(position.auto_close);
+      openPositionSymbol = symbol;
+      positionSheetEl.className = `indicator-card position-sheet side-${position.side}`;
+      positionCardTitleEl.textContent = position.symbol;
+      positionCardSideEl.textContent = sideText;
+      positionCardSideEl.className = `position-pill ${position.side}`;
+      positionCardStatusEl.textContent = positionStatusText(position.status);
+      positionCardLeverageEl.textContent = position.leverage ? `${position.leverage}×` : "плечо н/д";
+      positionCardNetEl.textContent = netPnlText(position);
+      positionCardNetEl.className = netPnlClass(position);
+      positionCardDecisionEl.innerHTML = [
+        positionMetricHtml("Текущая цена", fmt(position.mark_price, 5), "", "", ""),
+        positionMetricHtml("Прирост", growthText(position), growthClass(position), signedMoney(position.pnl_quote), moneyTone(position.pnl_quote)),
+        positionMetricHtml(breakEvenLabel(position), fmt(position.break_even_price, 5), "", "", ""),
+        positionMetricHtml("Вход", fmt(position.avg_entry_price, 5), "", "", ""),
+      ].join("");
+      positionCardMetaEl.innerHTML = [
+        positionMetaRow("Размер", position.value_base || "нет"),
+        positionMetaRow("Маржа", position.margin_quote ? `${position.margin_quote} USDT` : "нет"),
+        positionMetaRow("Ликвидация", fmt(position.liquidation_price, 5)),
+        positionMetaRow("Фандинг", position.funding_paid_quote || "нет"),
+        positionMetaRow("Тейк", levels.takeProfit ? fmt(levels.takeProfit, 5) : "нет"),
+        positionMetaRow("Стоп", levels.stopLoss ? fmt(levels.stopLoss, 5) : "нет"),
+      ].join("");
+      const wasOpen = !positionCardEl.hidden;
       positionCardEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("position");
+    }
+
+    function refreshOpenPositionCard() {
+      if (positionCardEl.hidden || openPositionSymbol === "") return;
+      const item = watchItems.find((entry) => entry.symbol === openPositionSymbol);
+      if (!item || !item.position) {
+        closePositionCard();
+        return;
+      }
+      openPositionCard(openPositionSymbol);
     }
 
     function watchItemHtml(item) {
@@ -982,6 +1472,34 @@
       return dots.join("");
     }
 
+    function renderMenuReadyDots() {
+      const dotsEl = document.getElementById("menu-ready-dots");
+      const buttonEl = document.getElementById("watch-open");
+      const hasLong = watchItems.some((item) => item.long_ready);
+      const hasShort = watchItems.some((item) => item.short_ready);
+      const dots = [];
+      if (hasLong) dots.push('<i class="ready-dot long" title="Есть лонг по плану"></i>');
+      if (hasShort) dots.push('<i class="ready-dot short" title="Есть шорт по плану"></i>');
+      dotsEl.innerHTML = dots.join("");
+      if (hasLong && hasShort) {
+        buttonEl.setAttribute("aria-label", "Инструменты, есть лонг и шорт по плану");
+        buttonEl.title = "Инструменты, есть лонг и шорт по плану";
+        return;
+      }
+      if (hasLong) {
+        buttonEl.setAttribute("aria-label", "Инструменты, есть лонг по плану");
+        buttonEl.title = "Инструменты, есть лонг по плану";
+        return;
+      }
+      if (hasShort) {
+        buttonEl.setAttribute("aria-label", "Инструменты, есть шорт по плану");
+        buttonEl.title = "Инструменты, есть шорт по плану";
+        return;
+      }
+      buttonEl.setAttribute("aria-label", "Инструменты");
+      buttonEl.title = "Инструменты";
+    }
+
     function groupedWatchItems() {
       const groups = [];
       watchItems.forEach((item) => {
@@ -1009,10 +1527,11 @@
         watchGroupsReady = true;
         saveWatchGroups();
       }
+      renderMenuReadyDots();
       watchlistEl.innerHTML = `<div class="watch-item watch-all ${allActive}" data-all-stats="1" role="button" tabindex="0">
         <span>
           <span class="watch-head"><b>Все</b></span>
-          <span class="muted">статистика без графика</span>
+          <span class="muted">открыто ${openPositions().length}</span>
         </span>
       </div>` + groups.map((group) => {
         const open = openWatchGroups.has(group.name) ? "open" : "";
@@ -1073,8 +1592,10 @@
 
     function renderStats(asset) {
       const currency = tradeStats && tradeStats.currency ? tradeStats.currency : "USDT";
+      const position = currentPosition();
       statsEl.innerHTML = `
         ${profitWidgetHtml("Прибыль", profitForSymbol(asset.symbol), currency)}
+        ${positionStatHtml(position)}
         <div class="stat"><span class="muted">Цена</span><b>${fmt(asset.last_price, 5)}</b></div>
         <div class="stat"><span class="muted">24ч</span><b>${signed(asset.change_24h_pct)}</b></div>
         <div class="stat"><span class="muted">SMA6 / SMA18</span><b>${fmt(asset.sma_fast, 5)} / ${fmt(asset.sma_slow, 5)}</b></div>
@@ -1097,11 +1618,18 @@
 
     function renderAllStatsHeader() {
       const currency = tradeStats && tradeStats.currency ? tradeStats.currency : "USDT";
-      statsEl.innerHTML = profitWidgetHtml("Прибыль", allProfit(), currency);
+      const count = openPositions().length;
+      statsEl.innerHTML = `
+        ${profitWidgetHtml("Прибыль", allProfit(), currency)}
+        <div class="stat"><span class="muted">Открытых сделок</span><b>${count}</b></div>
+      `;
       titleEl.textContent = "Все";
-      decisionEl.textContent = "Статистика операций по всем активам. График скрыт.";
+      decisionEl.textContent = count
+        ? `Открытых сделок: ${count}. Статистика операций по всем активам. График скрыт.`
+        : "Открытых сделок нет. Статистика операций по всем активам. График скрыт.";
       treeEl.innerHTML = "";
       notesEl.innerHTML = "";
+      renderOpenList();
     }
 
     function selectedTitle() {
@@ -1116,15 +1644,267 @@
       return window.matchMedia("(max-width: 1100px)").matches;
     }
 
+    function overlayIsOpen(id) {
+      if (id === "watch") return document.body.classList.contains("watch-open");
+      if (id === "settings") return !settingsStackEl.hidden;
+      if (id === "risk") return !riskCardEl.hidden;
+      if (id === "position") return !positionCardEl.hidden;
+      if (id === "indicator") return !indicatorCardEl.hidden;
+      if (id === "pwa") return !pwaHelpEl.hidden;
+      if (id === "trade") return !tradeCardEl.hidden;
+      return false;
+    }
+
+    function applyOverlayHidden(id) {
+      if (id === "watch") {
+        document.body.classList.remove("watch-open");
+        watchBackdropEl.hidden = true;
+        return;
+      }
+      if (id === "settings") {
+        settingsStackEl.hidden = true;
+        return;
+      }
+      if (id === "risk") {
+        riskCardEl.hidden = true;
+        return;
+      }
+      if (id === "position") {
+        openPositionSymbol = "";
+        positionCardEl.hidden = true;
+        return;
+      }
+      if (id === "indicator") {
+        openIndicatorName = "";
+        indicatorCardEl.hidden = true;
+        return;
+      }
+      if (id === "pwa") {
+        pwaHelpEl.hidden = true;
+        return;
+      }
+      if (id === "trade") {
+        pendingPreviewId = "";
+        tradeCardEl.hidden = true;
+        tradeCardConfirmEl.disabled = false;
+      }
+    }
+
+    function rememberOverlayOpen(id) {
+      if (!isAdaptiveLayout()) return;
+      if (overlayStack[overlayStack.length - 1] === id) return;
+      overlayStack.push(id);
+      history.pushState({ dashboardOverlay: id, dashboardOverlayDepth: overlayStack.length }, "");
+    }
+
+    function hideOverlay(id, fromPopstate) {
+      const wasOpen = overlayIsOpen(id);
+      applyOverlayHidden(id);
+      const index = overlayStack.lastIndexOf(id);
+      if (index !== -1) overlayStack.splice(index, 1);
+      if (!wasOpen || fromPopstate || !isAdaptiveLayout()) return;
+      if (history.state && history.state.dashboardOverlay === id) {
+        overlayHistoryIgnore += 1;
+        history.back();
+      }
+    }
+
+    function closeTopOverlayFromHistory() {
+      if (overlayHistoryIgnore > 0) {
+        overlayHistoryIgnore -= 1;
+        return;
+      }
+      if (!overlayStack.length) return;
+      const id = overlayStack[overlayStack.length - 1];
+      hideOverlay(id, true);
+    }
+
+    function syncOpenOverlaysToHistory() {
+      if (!isAdaptiveLayout()) return;
+      ["watch", "settings", "risk", "position", "indicator", "pwa", "trade"].forEach((id) => {
+        if (overlayIsOpen(id) && overlayStack.indexOf(id) === -1) rememberOverlayOpen(id);
+      });
+    }
+
     function openWatchMenu() {
       if (!isAdaptiveLayout()) return;
+      const wasOpen = document.body.classList.contains("watch-open");
       document.body.classList.add("watch-open");
       watchBackdropEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("watch");
     }
 
     function closeWatchMenu() {
-      document.body.classList.remove("watch-open");
-      watchBackdropEl.hidden = true;
+      hideOverlay("watch", false);
+    }
+
+    function currentWatchItem() {
+      return watchItems.find((entry) => entry.symbol === currentSymbol) || null;
+    }
+
+    function currentPosition() {
+      const item = currentWatchItem();
+      return item && item.position ? item.position : null;
+    }
+
+    function renderWaltStatus() {
+      const connected = Boolean(waltStatus && waltStatus.connected);
+      waltConnectEl.hidden = connected;
+      if (!connected) {
+        waltStatusEl.textContent = "Walt не подключён. Сделки идут через MCP после входа.";
+        return;
+      }
+      const balance = waltStatus.balance_usdt === null || waltStatus.balance_usdt === undefined
+        ? "н/д"
+        : `${waltStatus.balance_usdt} USDT`;
+      const tradeText = waltStatus.can_trade ? "торговля доступна" : "торговля недоступна";
+      waltStatusEl.textContent = `Walt подключён, ${tradeText}, свободно ${balance}.`;
+    }
+
+    function renderTradeBar() {
+      const showBar = viewMode !== "all-stats";
+      tradeBarEl.hidden = !showBar;
+      renderWaltStatus();
+      if (!showBar) return;
+      const position = currentPosition();
+      const connected = Boolean(waltStatus && waltStatus.connected && waltStatus.can_trade);
+      const hasPosition = Boolean(position);
+      tradeLongEl.hidden = hasPosition;
+      tradeShortEl.hidden = hasPosition;
+      tradeCloseEl.hidden = !hasPosition;
+      tradeLongEl.disabled = !connected || tradeBusy || !currentAsset;
+      tradeShortEl.disabled = !connected || tradeBusy || !currentAsset;
+      tradeCloseEl.disabled = !connected || tradeBusy || !hasPosition;
+      if (currentAsset) {
+        tradeLongEl.textContent = `Открыть лонг ${currentAsset.symbol}`;
+        tradeShortEl.textContent = `Открыть шорт ${currentAsset.symbol}`;
+        tradeCloseEl.textContent = `Закрыть ${currentAsset.symbol}`;
+      }
+    }
+
+    function closeTradeCard() {
+      hideOverlay("trade", false);
+    }
+
+    function tradeParamsText(preview) {
+      if (preview.action === "close") {
+        const sideText = preview.side === "short" ? "шорт" : "лонг";
+        return `${preview.symbol}: закрыть ${sideText}. Плечо ${preview.leverage || "н/д"}×, маржа ${preview.amount || "н/д"} USDT, вход ${preview.entry || "н/д"}.`;
+      }
+      const sideText = preview.side === "short" ? "шорт" : "лонг";
+      return `${preview.symbol} ${sideText}: маржа ${preview.amount} USDT, плечо ${preview.leverage}×, цена ${preview.price}, тейк ${preview.take_profit} (+${Number(preview.take_profit_pct).toFixed(1)}%), стоп ${preview.stop_loss} (−${Number(preview.stop_pct).toFixed(1)}%).`;
+    }
+
+    function openTradeCard(preview) {
+      pendingPreviewId = preview.preview_id;
+      tradeCardTitleEl.textContent = preview.action === "close"
+        ? `${preview.symbol}: закрыть позицию`
+        : `${preview.symbol}: открыть ${preview.side === "short" ? "шорт" : "лонг"}`;
+      tradeCardParamsEl.textContent = tradeParamsText(preview);
+      tradeCardSummaryEl.textContent = preview.summary || "";
+      const wasOpen = !tradeCardEl.hidden;
+      tradeCardEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("trade");
+    }
+
+    function categoryText(category) {
+      if (category === "open") return "открытие";
+      if (category === "close") return "закрытие";
+      return category || "ордер";
+    }
+
+    function renderLedger() {
+      if (!ledger) {
+        feeLedgerSummaryEl.textContent = "Сделки ещё не записаны в базу.";
+        feeLedgerRowsEl.innerHTML = "";
+        return;
+      }
+      const scope = viewMode === "all-stats" ? "все активы" : currentSymbol;
+      feeLedgerSummaryEl.textContent = `${scope}: ордеров ${ledger.count}, совпало ${ledger.matched}, расхождений ${ledger.mismatched}. Расчёт ${ledger.expected_fee} USDT, списание ${ledger.charged_fee} USDT, пополнение ${ledger.credited_fee} USDT.`;
+      const rows = Array.isArray(ledger.orders) ? ledger.orders : [];
+      if (!rows.length) {
+        feeLedgerRowsEl.innerHTML = '<div class="muted">В базе пока нет ордеров по этому срезу.</div>';
+        return;
+      }
+      feeLedgerRowsEl.innerHTML = rows.map((row) => {
+        const sideText = row.side === "short" ? "шорт" : "лонг";
+        const matchClass = row.matched === "совпало" ? "ok" : row.matched === "расхождение" ? "no" : "";
+        return `<div class="fee-row">
+          <b>${row.symbol}</b>
+          <span>${categoryText(row.category)}</span>
+          <span class="${row.side === "short" ? "short" : "long"}">${sideText}</span>
+          <span>расчёт ${row.expected_fee}</span>
+          <span>${row.movement} ${row.actual_fee || "н/д"}</span>
+          <span class="${matchClass}">${row.matched}</span>
+        </div>`;
+      }).join("");
+    }
+
+    async function loadLedger() {
+      const symbol = viewMode === "all-stats" ? "" : currentSymbol;
+      const query = symbol ? `?symbol=${encodeURIComponent(symbol)}` : "";
+      const response = await fetch(`/api/ledger${query}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка сверки комиссии");
+      ledger = payload;
+      renderLedger();
+    }
+
+    async function loadWaltStatus() {
+      const response = await fetch("/api/walt/status");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка статуса Walt");
+      waltStatus = payload;
+      renderTradeBar();
+    }
+
+    async function requestTradePreview(action, side) {
+      if (!currentAsset || tradeBusy) return;
+      tradeBusy = true;
+      renderTradeBar();
+      setError("");
+      try {
+        const body = { symbol: currentAsset.symbol, action };
+        if (side) body.side = side;
+        const response = await fetch("/api/trade/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Ошибка превью сделки");
+        openTradeCard(payload);
+      } finally {
+        tradeBusy = false;
+        renderTradeBar();
+      }
+    }
+
+    async function confirmTrade() {
+      if (!pendingPreviewId || tradeBusy) return;
+      tradeBusy = true;
+      tradeCardConfirmEl.disabled = true;
+      setError("");
+      try {
+        const response = await fetch("/api/trade/execute", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preview_id: pendingPreviewId }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Ошибка исполнения сделки");
+        closeTradeCard();
+        await loadWatchlist();
+        await loadWaltStatus();
+        await loadLedger();
+        statusEl.textContent = payload.action === "close"
+          ? `${payload.symbol}: позиция закрыта.`
+          : `${payload.symbol}: позиция открыта.`;
+      } finally {
+        tradeBusy = false;
+        tradeCardConfirmEl.disabled = false;
+        renderTradeBar();
+      }
     }
 
     function applyMainView() {
@@ -1134,6 +1914,8 @@
       canvas.hidden = statsView;
       legendEl.hidden = statsView;
       opsStatsEl.hidden = !statsView;
+      renderTradeBar();
+      if (viewMode !== "all-stats") renderOpenList();
       if (viewMode === "all-stats") {
         renderAllStatsHeader();
       } else if (currentAsset) {
@@ -1141,6 +1923,7 @@
       }
       if (tradeStats) renderTradeStats(tradeStats);
       renderWatchlist();
+      loadLedger().catch((error) => setError(error.message));
     }
 
     function showAssetChart() {
@@ -1172,7 +1955,8 @@
       const shortGate = asset.short_ready ? "все фильтры за шорт" : "шорт не собран";
       const longDecisionCls = sideClass("long", asset.long_for, asset.long_against);
       const shortDecisionCls = sideClass("short", asset.short_for, asset.short_against);
-      decisionEl.innerHTML = `<span class="${longDecisionCls}">${longText}</span>. <span class="${shortDecisionCls}">${shortText}</span>. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
+      const positionLine = positionStatusLine(currentPosition());
+      decisionEl.innerHTML = `<div>${positionLine}</div><span class="${longDecisionCls}">${longText}</span>. <span class="${shortDecisionCls}">${shortText}</span>. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
       const groups = asset.groups || [];
       treeEl.innerHTML = groups.map((group) => {
         const open = closedTreeGroups.has(group.name) ? "" : "open";
@@ -1375,14 +2159,90 @@
       const history = Array.isArray(payload.history) ? payload.history.slice().reverse() : [];
       if (!history.length) {
         feeHistoryEl.innerHTML = '<div class="muted">История ставок пуста.</div>';
+      } else {
+        feeHistoryEl.innerHTML = history.map((record) => `
+          <div class="fee-history-row">
+            <b>${feePercentText(record.fee_percent)}</b>
+            <span class="muted">с ${feeWhenText(record.effective_from)}</span>
+          </div>
+        `).join("");
+      }
+      if (!indicatorSettingsEl.contains(document.activeElement)) {
+        renderIndicatorSettings(payload.indicators);
+      }
+    }
+
+    function reliabilityText(item) {
+      if (item.reliability_pct === null || item.reliability_pct === undefined) return "н/д";
+      const samples = Number(item.reliability_samples) || 0;
+      return `${Number(item.reliability_pct).toFixed(0)}%<span class="indicator-reliability-samples">${samples} пров.</span>`;
+    }
+
+    function reliabilityClass(item) {
+      if (item.reliability_pct === null || item.reliability_pct === undefined) return "";
+      const pct = Number(item.reliability_pct);
+      if (pct >= 55) return "high";
+      if (pct < 45) return "low";
+      return "";
+    }
+
+    function reliabilityTitle(item) {
+      const samples = Number(item.reliability_samples) || 0;
+      if (item.reliability_pct === null || item.reliability_pct === undefined) {
+        return "Для этого индикатора нет исторической оценки.";
+      }
+      return `Совпадений ${Number(item.reliability_pct).toFixed(1)}% из ${samples} проверок за историю 4ч свечей.`;
+    }
+
+    function renderIndicatorSettings(indicators) {
+      const rows = Array.isArray(indicators) ? indicators : [];
+      if (!rows.length) {
+        indicatorSettingsEl.innerHTML = '<div class="muted">Список индикаторов ещё не загружен.</div>';
         return;
       }
-      feeHistoryEl.innerHTML = history.map((record) => `
-        <div class="fee-history-row">
-          <b>${feePercentText(record.fee_percent)}</b>
-          <span class="muted">с ${feeWhenText(record.effective_from)}</span>
+      const groups = [];
+      rows.forEach((item) => {
+        const last = groups[groups.length - 1];
+        if (!last || last.name !== item.group) {
+          groups.push({ name: item.group, items: [item] });
+        } else {
+          last.items.push(item);
+        }
+      });
+      indicatorSettingsEl.innerHTML = groups.map((group) => `
+        <div class="indicator-toggle-group">
+          <h4>${group.name}</h4>
+          ${group.items.map((item) => `
+            <label class="indicator-toggle">
+              <input type="checkbox" data-indicator-toggle="${item.name}" ${item.enabled ? "checked" : ""}>
+              <span class="indicator-toggle-name">${item.name}</span>
+              <span class="indicator-reliability ${reliabilityClass(item)}" title="${reliabilityTitle(item)}">${reliabilityText(item)}</span>
+            </label>
+          `).join("")}
         </div>
       `).join("");
+    }
+
+    function disabledIndicatorNames() {
+      return Array.from(indicatorSettingsEl.querySelectorAll("[data-indicator-toggle]"))
+        .filter((input) => !input.checked)
+        .map((input) => input.dataset.indicatorToggle);
+    }
+
+    async function saveIndicatorSettings() {
+      const enabledCount = indicatorSettingsEl.querySelectorAll("[data-indicator-toggle]:checked").length;
+      if (!enabledCount) {
+        throw new Error("Нужно оставить хотя бы один индикатор.");
+      }
+      const response = await fetch("/api/indicators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ disabled: disabledIndicatorNames() }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка сохранения индикаторов");
+      renderSettings(payload);
+      await loadWatchlist();
     }
 
     async function loadSettings() {
@@ -1429,6 +2289,7 @@
         currentSymbol = watchItems[0].symbol;
       }
       renderWatchlist();
+      refreshOpenPositionCard();
       if (viewMode === "all-stats") {
         applyMainView();
         statusEl.textContent = `Обновлено: ${payload.checked_at_msk} МСК`;
@@ -1444,6 +2305,17 @@
       }
       await loadAsset(currentSymbol);
     }
+
+    openListEl.addEventListener("click", async (event) => {
+      const row = event.target.closest("[data-symbol]");
+      if (!row) return;
+      try {
+        await loadAsset(row.dataset.symbol);
+        openPositionCard(row.dataset.symbol);
+      } catch (error) {
+        setError(error.message);
+      }
+    });
 
     watchlistEl.addEventListener("click", async (event) => {
       const chip = event.target.closest("[data-position-symbol]");
@@ -1476,10 +2348,15 @@
 
     window.addEventListener("resize", () => {
       if (!isAdaptiveLayout()) closeWatchMenu();
+      else syncOpenOverlaysToHistory();
+    });
+
+    window.addEventListener("popstate", () => {
+      closeTopOverlayFromHistory();
     });
 
     function closeRiskCard() {
-      riskCardEl.hidden = true;
+      hideOverlay("risk", false);
     }
 
     function openRiskCard(field) {
@@ -1489,7 +2366,9 @@
       riskLeverageEl.value = String(currentAsset.leverage);
       riskTakeProfitEl.value = String(currentAsset.take_profit_pct).replace(".", ",");
       riskStopEl.value = String(currentAsset.stop_pct).replace(".", ",");
+      const wasOpen = !riskCardEl.hidden;
       riskCardEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("risk");
       if (field === "take_profit_pct") riskTakeProfitEl.focus();
       else if (field === "stop_pct") riskStopEl.focus();
       else riskLeverageEl.focus();
@@ -1518,6 +2397,11 @@
       const riskWidget = event.target.closest("[data-risk-field]");
       if (riskWidget) {
         openRiskCard(riskWidget.dataset.riskField);
+        return;
+      }
+      const positionWidget = event.target.closest("[data-open-position]");
+      if (positionWidget) {
+        openPositionCard(positionWidget.dataset.openPosition);
         return;
       }
       const widget = event.target.closest("#profit-widget");
@@ -1573,11 +2457,13 @@
     });
 
     function openSettingsStack() {
+      const wasOpen = !settingsStackEl.hidden;
       settingsStackEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("settings");
     }
 
     function closeSettingsStack() {
-      settingsStackEl.hidden = true;
+      hideOverlay("settings", false);
     }
 
     document.getElementById("settings-open").addEventListener("click", () => {
@@ -1594,11 +2480,17 @@
 
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
+      if (overlayStack.length) {
+        hideOverlay(overlayStack[overlayStack.length - 1], false);
+        return;
+      }
       if (!settingsStackEl.hidden) closeSettingsStack();
       if (document.body.classList.contains("watch-open")) closeWatchMenu();
       if (!riskCardEl.hidden) closeRiskCard();
       if (!positionCardEl.hidden) closePositionCard();
       if (!indicatorCardEl.hidden) closeIndicatorCard();
+      if (!pwaHelpEl.hidden) closePwaHelp();
+      if (!tradeCardEl.hidden) closeTradeCard();
     });
 
     treeEl.addEventListener("toggle", (event) => {
@@ -1614,22 +2506,137 @@
         await loadWatchlist();
         await loadTradeStats();
         await loadSettings();
+        await loadWaltStatus();
+        await loadLedger();
       } catch (error) {
         setError(error.message);
       }
+    });
+
+    waltConnectEl.addEventListener("click", () => {
+      window.location.href = "/oauth/start";
+    });
+
+    tradeLongEl.addEventListener("click", () => {
+      requestTradePreview("open", "long").catch((error) => setError(error.message));
+    });
+
+    tradeShortEl.addEventListener("click", () => {
+      requestTradePreview("open", "short").catch((error) => setError(error.message));
+    });
+
+    tradeCloseEl.addEventListener("click", () => {
+      requestTradePreview("close").catch((error) => setError(error.message));
+    });
+
+    tradeCardEl.addEventListener("click", (event) => {
+      if (event.target === tradeCardEl) closeTradeCard();
+    });
+
+    document.getElementById("trade-card-close").addEventListener("click", () => {
+      closeTradeCard();
+    });
+
+    document.getElementById("trade-card-cancel").addEventListener("click", () => {
+      closeTradeCard();
+    });
+
+    tradeCardConfirmEl.addEventListener("click", () => {
+      confirmTrade().catch((error) => setError(error.message));
     });
 
     feeFormEl.addEventListener("submit", (event) => {
       saveSettings(event).catch((error) => setError(error.message));
     });
 
+    indicatorSettingsEl.addEventListener("change", (event) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || !input.dataset.indicatorToggle) return;
+      saveIndicatorSettings().catch((error) => {
+        input.checked = !input.checked;
+        setError(error.message);
+      });
+    });
+
+    if (history.state && history.state.dashboardOverlay) {
+      history.replaceState({ dashboardRoot: true }, "");
+    }
+
+    const pwaInstallEl = document.getElementById("pwa-install");
+    let deferredInstall = null;
+    const standalone = window.matchMedia("(display-mode: standalone)").matches
+      || window.navigator.standalone === true;
+    const pwaHttpsUrl = `https://${location.hostname}:8766/`;
+    if (!standalone) pwaInstallEl.hidden = false;
+    if (window.isSecureContext && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (event) => {
+      event.preventDefault();
+      deferredInstall = event;
+      if (!standalone) pwaInstallEl.hidden = false;
+    });
+    window.addEventListener("appinstalled", () => {
+      deferredInstall = null;
+      pwaInstallEl.hidden = true;
+    });
+
+    function closePwaHelp() {
+      hideOverlay("pwa", false);
+    }
+
+    function openPwaHelp() {
+      const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      pwaHelpHttpsEl.href = pwaHttpsUrl;
+      pwaHelpCaEl.href = `http://${location.hostname}:8765/pwa-ca.crt`;
+      if (!window.isSecureContext) {
+        pwaHelpTextEl.textContent = "С адреса HTTP в локальной сети браузер не ставит приложение. Нужен HTTPS.";
+        pwaHelpExtraEl.textContent = "Сначала скачайте сертификат и установите его как доверенный. Затем откройте HTTPS-адрес и снова нажмите «На экран».";
+      } else if (ios) {
+        pwaHelpTextEl.textContent = "На iPhone установка идёт через Safari: Поделиться → На экран «Домой».";
+        pwaHelpExtraEl.textContent = "Оставьте включённым «Открывать как веб-приложение», если такой пункт есть.";
+      } else if (deferredInstall) {
+        pwaHelpTextEl.textContent = "Браузер готов установить приложение.";
+        pwaHelpExtraEl.textContent = "";
+      } else {
+        pwaHelpTextEl.textContent = "Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».";
+        pwaHelpExtraEl.textContent = "Если пункта нет, обновите страницу и подождите несколько секунд.";
+      }
+      const wasOpen = !pwaHelpEl.hidden;
+      pwaHelpEl.hidden = false;
+      if (!wasOpen) rememberOverlayOpen("pwa");
+    }
+
+    pwaInstallEl.addEventListener("click", () => {
+      if (deferredInstall) {
+        const promptEvent = deferredInstall;
+        deferredInstall = null;
+        pwaInstallEl.hidden = true;
+        promptEvent.prompt();
+        return;
+      }
+      openPwaHelp();
+    });
+
+    pwaHelpEl.addEventListener("click", (event) => {
+      if (event.target === pwaHelpEl) closePwaHelp();
+    });
+
+    document.getElementById("pwa-help-close").addEventListener("click", () => {
+      closePwaHelp();
+    });
+
     loadWatchlist().catch((error) => setError(error.message));
     loadTradeStats().catch((error) => setError(error.message));
     loadSettings().catch((error) => setError(error.message));
+    loadWaltStatus().catch((error) => setError(error.message));
+    loadLedger().catch((error) => setError(error.message));
     setInterval(() => {
       loadWatchlist().catch((error) => setError(error.message));
       loadTradeStats().catch((error) => setError(error.message));
       loadSettings().catch((error) => setError(error.message));
+      loadWaltStatus().catch((error) => setError(error.message));
+      loadLedger().catch((error) => setError(error.message));
     }, 60000);
   </script>
 </body>

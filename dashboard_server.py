@@ -1,12 +1,18 @@
-"""Локальный сервер дашборда: график и активные фильтры плана.
+"""Локальный сервер дашборда: график, фильтры плана и ручные сделки Walt.
 
-Сервер только читает рынок и отдаёт страницу. Сделки не открывает.
+Рынок читается локально. Открытие и закрытие идут через Walt MCP после
+подтверждения превью на странице.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
+import socket
+import ssl
+import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,17 +27,46 @@ from check_plan_filters import (
     StrategyGroup,
     TrendSnapshot,
     analyze_symbol,
+    indicators_settings_payload,
+    load_indicator_reliability,
     load_markets,
+    save_indicator_settings,
     save_risk_override,
     summary_payload,
     watch_group_name,
 )
+from trade_ledger import ledger_payload, sync_if_connected
+from walt_mcp import (
+    WaltMcpError,
+    execute_preview,
+    finish_oauth,
+    live_positions_snapshot,
+    load_tokens,
+    preview_close,
+    preview_open,
+    start_oauth,
+    walt_status,
+)
 
 
-HOST = "127.0.0.1"
+HOST = "0.0.0.0"
 PORT = 8765
+HTTPS_PORT = 8766
 ROOT = Path(__file__).resolve().parent
 DASHBOARD_FILE = ROOT / "dashboard.html"
+PWA_TLS_DIR = ROOT / "cache" / "pwa-tls"
+OPENSSL_CANDIDATES = (
+    Path(r"C:\Program Files\Git\usr\bin\openssl.exe"),
+    Path(r"C:\Program Files\OpenSSL-Win64\bin\openssl.exe"),
+)
+PWA_CONTENT_TYPES: dict[str, str] = {
+    "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
+    "/sw.js": "application/javascript; charset=utf-8",
+    "/icon-192.png": "image/png",
+    "/icon-512.png": "image/png",
+    "/icon-maskable-512.png": "image/png",
+    "/favicon.ico": "image/png",
+}
 POSITIONS_FILE = ROOT / "cache" / "agent_positions.json"
 TRADE_STATS_FILE = ROOT / "cache" / "agent_trade_stats.json"
 FEE_FILE = ROOT / "platform_fee.json"
@@ -226,22 +261,55 @@ def save_agent_positions(payload: object) -> dict[str, object]:
     return snapshot
 
 
-def position_with_pnl(position: dict[str, object], last_price: float) -> dict[str, object]:
+def current_fee_percent() -> float:
+    settings = load_fee_settings()
+    fee = as_optional_number(settings.get("fee_percent"))
+    if fee is None:
+        return DEFAULT_FEE_PERCENT
+    return fee
+
+
+def position_with_pnl(
+    position: dict[str, object],
+    last_price: float,
+    fee_percent: float,
+) -> dict[str, object]:
     enriched = dict(position)
     entry = as_optional_number(position.get("avg_entry_price"))
     size = as_optional_number(position.get("value_base"))
     side = position.get("side")
     enriched["mark_price"] = last_price
-    if entry is None or size is None or not isinstance(side, str):
+    enriched["fee_percent"] = fee_percent
+    if entry is None or size is None or not isinstance(side, str) or entry == 0.0:
         enriched["pnl_quote"] = None
         enriched["pnl_margin_pct"] = None
+        enriched["growth_pct"] = None
+        enriched["break_even_price"] = None
+        enriched["open_fee_quote"] = None
+        enriched["close_fee_quote"] = None
+        enriched["pnl_after_fee"] = None
         return enriched
     if side == "long":
         pnl = (last_price - entry) * size
+        growth_pct = (last_price - entry) / entry * 100.0
     else:
         pnl = (entry - last_price) * size
+        growth_pct = (entry - last_price) / entry * 100.0
     margin = as_optional_number(position.get("margin_quote"))
+    fee_rate = fee_percent / 100.0
+    open_fee = size * entry * fee_rate
+    close_fee = size * last_price * fee_rate
     enriched["pnl_quote"] = pnl
+    enriched["growth_pct"] = growth_pct
+    enriched["open_fee_quote"] = open_fee
+    enriched["close_fee_quote"] = close_fee
+    enriched["pnl_after_fee"] = pnl - open_fee - close_fee
+    if fee_rate >= 1.0:
+        enriched["break_even_price"] = None
+    elif side == "long":
+        enriched["break_even_price"] = entry * (1.0 + fee_rate) / (1.0 - fee_rate)
+    else:
+        enriched["break_even_price"] = entry * (1.0 - fee_rate) / (1.0 + fee_rate)
     if margin is None or margin == 0.0:
         enriched["pnl_margin_pct"] = None
     else:
@@ -451,6 +519,14 @@ def save_fee_percent(payload: object) -> dict[str, object]:
     return snapshot
 
 
+def dashboard_settings_payload() -> dict[str, object]:
+    payload = load_fee_settings()
+    indicators = indicators_settings_payload()
+    payload["disabled_indicators"] = indicators.get("disabled")
+    payload["indicators"] = indicators.get("indicators")
+    return payload
+
+
 def trade_stats_payload() -> dict[str, object]:
     snapshot = load_trade_stats()
     settings = load_fee_settings()
@@ -509,7 +585,18 @@ def save_trade_stats(payload: object) -> dict[str, object]:
     return snapshot
 
 
+def refresh_live_positions() -> None:
+    if load_tokens() is None:
+        return
+    try:
+        save_agent_positions(live_positions_snapshot())
+        sync_if_connected()
+    except WaltMcpError:
+        return
+
+
 def watchlist_payload() -> dict[str, object]:
+    refresh_live_positions()
     now_utc = datetime.now(tz=timezone.utc)
     markets = load_markets()
     candle_cache: dict[int, list[Candle]] = {}
@@ -518,6 +605,7 @@ def watchlist_payload() -> dict[str, object]:
     selected: dict[str, object] | None = None
     open_positions = positions_by_symbol()
     positions_snapshot = load_agent_positions()
+    fee_percent = current_fee_percent()
     for symbol in WATCHLIST:
         analysis = analyze_symbol(
             symbol,
@@ -541,7 +629,11 @@ def watchlist_payload() -> dict[str, object]:
                 "short_against": analysis.short_against,
                 "strategy_count": analysis.strategy_count,
                 "position": (
-                    position_with_pnl(open_positions[analysis.symbol], analysis.last_price)
+                    position_with_pnl(
+                        open_positions[analysis.symbol],
+                        analysis.last_price,
+                        fee_percent,
+                    )
                     if analysis.symbol in open_positions
                     else None
                 ),
@@ -562,6 +654,43 @@ def asset_payload(symbol: str) -> dict[str, object]:
     markets = load_markets()
     analysis = analyze_symbol(symbol.upper(), markets, {}, {}, now_utc)
     return analysis_payload(analysis)
+
+
+def trade_preview(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise WaltMcpError("Нужен объект с symbol и action.")
+    symbol_raw = payload.get("symbol")
+    action_raw = payload.get("action")
+    if not isinstance(symbol_raw, str) or symbol_raw.strip() == "":
+        raise WaltMcpError("Нужен тикер инструмента.")
+    if not isinstance(action_raw, str):
+        raise WaltMcpError("Нужно действие open или close.")
+    symbol = symbol_raw.strip().upper()
+    if action_raw == "close":
+        return preview_close(symbol)
+    if action_raw != "open":
+        raise WaltMcpError("Нужно действие open или close.")
+    side_raw = payload.get("side")
+    if not isinstance(side_raw, str):
+        raise WaltMcpError("Для открытия нужна сторона long или short.")
+    return preview_open(symbol, side_raw)
+
+
+def trade_execute(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise WaltMcpError("Нужен объект с preview_id.")
+    preview_id = payload.get("preview_id")
+    if not isinstance(preview_id, str) or preview_id == "":
+        raise WaltMcpError("Нужен preview_id подтверждённого превью.")
+    snapshot = execute_preview(preview_id)
+    positions = snapshot.get("positions")
+    save_agent_positions(
+        {
+            "positions": positions if isinstance(positions, list) else [],
+        }
+    )
+    sync_if_connected()
+    return snapshot
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -589,6 +718,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
             body = DASHBOARD_FILE.read_bytes()
             self.send_bytes(200, "text/html; charset=utf-8", body)
             return
+        if parsed.path == "/pwa-ca.crt":
+            ca_file = PWA_TLS_DIR / "ca.crt"
+            if not ca_file.is_file():
+                self.send_json(404, {"error": "Сертификат ещё не создан."})
+                return
+            self.send_bytes(200, "application/x-x509-ca-cert", ca_file.read_bytes())
+            return
+        pwa = pwa_file(parsed.path)
+        if pwa is not None:
+            file_path, content_type = pwa
+            if parsed.path == "/favicon.ico":
+                file_path = ROOT / "icon-192.png"
+            if not file_path.is_file():
+                self.send_json(404, {"error": "Страница не найдена."})
+                return
+            self.send_bytes(200, content_type, file_path.read_bytes())
+            return
         try:
             if parsed.path == "/api/watchlist":
                 self.send_json(200, watchlist_payload())
@@ -599,13 +745,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json(200, payload)
                 return
             if parsed.path == "/api/positions":
+                refresh_live_positions()
                 self.send_json(200, load_agent_positions())
+                return
+            if parsed.path == "/api/walt/status":
+                self.send_json(200, walt_status())
+                return
+            if parsed.path == "/api/ledger":
+                query = parse_qs(parsed.query)
+                symbols = query.get("symbol", [])
+                symbol = symbols[0] if symbols else ""
+                sync_if_connected()
+                self.send_json(200, ledger_payload(symbol))
+                return
+            if parsed.path == "/oauth/start":
+                location = start_oauth()
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            if parsed.path == "/oauth/callback":
+                query = parse_qs(parsed.query)
+                try:
+                    finish_oauth(query)
+                except WaltMcpError as error:
+                    body = (
+                        "<!DOCTYPE html><html lang=\"ru\"><body>"
+                        f"<p>{str(error)}</p>"
+                        "<p><a href=\"/\">Вернуться на дашборд</a></p>"
+                        "</body></html>"
+                    ).encode("utf-8")
+                    self.send_bytes(400, "text/html; charset=utf-8", body)
+                    return
+                self.send_response(302)
+                self.send_header("Location", "/?walt=connected")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
                 return
             if parsed.path == "/api/trade-stats":
                 self.send_json(200, trade_stats_payload())
                 return
             if parsed.path == "/api/settings":
-                self.send_json(200, load_fee_settings())
+                self.send_json(200, dashboard_settings_payload())
                 return
             if parsed.path == "/api/asset":
                 query = parse_qs(parsed.query)
@@ -615,6 +797,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
                 self.send_json(200, asset_payload(symbols[0]))
                 return
+        except WaltMcpError as error:
+            self.send_json(502, {"error": str(error)})
+            return
         except RuntimeError as error:
             self.send_json(502, {"error": str(error)})
             return
@@ -622,7 +807,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path not in {"/api/positions", "/api/trade-stats", "/api/settings", "/api/risk"}:
+        if parsed.path not in {
+            "/api/positions",
+            "/api/trade-stats",
+            "/api/settings",
+            "/api/indicators",
+            "/api/risk",
+            "/api/trade/preview",
+            "/api/trade/execute",
+        }:
             self.send_json(404, {"error": "Страница не найдена."})
             return
         length_raw = self.headers.get("Content-Length", "0")
@@ -637,13 +830,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/positions":
                 snapshot = save_agent_positions(payload)
             elif parsed.path == "/api/settings":
-                snapshot = save_fee_percent(payload)
+                save_fee_percent(payload)
+                snapshot = dashboard_settings_payload()
+            elif parsed.path == "/api/indicators":
+                save_indicator_settings(payload)
+                snapshot = dashboard_settings_payload()
             elif parsed.path == "/api/risk":
                 snapshot = save_risk_override(payload)
+            elif parsed.path == "/api/trade/preview":
+                snapshot = trade_preview(payload)
+            elif parsed.path == "/api/trade/execute":
+                snapshot = trade_execute(payload)
             else:
                 snapshot = save_trade_stats(payload)
         except (UnicodeDecodeError, json.JSONDecodeError):
             self.send_json(400, {"error": "Тело запроса должно быть JSON."})
+            return
+        except WaltMcpError as error:
+            self.send_json(400, {"error": str(error)})
             return
         except RuntimeError as error:
             self.send_json(400, {"error": str(error)})
@@ -651,9 +855,181 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_json(200, snapshot)
 
 
+def pwa_file(path: str) -> tuple[Path, str] | None:
+    content_type = PWA_CONTENT_TYPES.get(path)
+    if content_type is None:
+        return None
+    return ROOT / path.lstrip("/"), content_type
+
+
+def openssl_bin() -> str:
+    found = shutil.which("openssl")
+    if isinstance(found, str) and found != "":
+        return found
+    for path in OPENSSL_CANDIDATES:
+        if path.is_file():
+            return str(path)
+    raise RuntimeError("Не найден openssl для HTTPS.")
+
+
+def run_openssl(args: list[str]) -> None:
+    command = [openssl_bin(), *args]
+    completed = subprocess.run(command, check=False, capture_output=True, text=True)
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip() or "ошибка openssl"
+        raise RuntimeError(detail)
+
+
+def ensure_pwa_tls(lan_ip: str) -> tuple[Path, Path]:
+    PWA_TLS_DIR.mkdir(parents=True, exist_ok=True)
+    ca_key = PWA_TLS_DIR / "ca.key"
+    ca_crt = PWA_TLS_DIR / "ca.crt"
+    ca_cnf = PWA_TLS_DIR / "ca.cnf"
+    server_key = PWA_TLS_DIR / "server.key"
+    server_csr = PWA_TLS_DIR / "server.csr"
+    server_crt = PWA_TLS_DIR / "server.crt"
+    san_file = PWA_TLS_DIR / "san.cnf"
+    issued_for = PWA_TLS_DIR / "issued-for.txt"
+    ca_cnf.write_text(
+        "\n".join(
+            [
+                "[req]",
+                "distinguished_name = req_distinguished_name",
+                "x509_extensions = v3_ca",
+                "prompt = no",
+                "[req_distinguished_name]",
+                "CN = Futures Dashboard Local CA",
+                "[v3_ca]",
+                "basicConstraints = critical, CA:TRUE",
+                "keyUsage = critical, keyCertSign, cRLSign",
+                "subjectKeyIdentifier = hash",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    if not ca_key.is_file() or not ca_crt.is_file():
+        run_openssl(["genrsa", "-out", str(ca_key), "2048"])
+        run_openssl(
+            [
+                "req",
+                "-x509",
+                "-new",
+                "-nodes",
+                "-key",
+                str(ca_key),
+                "-sha256",
+                "-days",
+                "3650",
+                "-out",
+                str(ca_crt),
+                "-config",
+                str(ca_cnf),
+            ]
+        )
+    if not server_key.is_file():
+        run_openssl(["genrsa", "-out", str(server_key), "2048"])
+    current_issue = issued_for.read_text(encoding="utf-8").strip() if issued_for.is_file() else ""
+    if server_crt.is_file() and current_issue == lan_ip:
+        return server_crt, server_key
+    san_file.write_text(
+        "\n".join(
+            [
+                "[req]",
+                "distinguished_name = req_distinguished_name",
+                "[req_distinguished_name]",
+                "[v3_req]",
+                "basicConstraints = CA:FALSE",
+                "keyUsage = digitalSignature, keyEncipherment",
+                "extendedKeyUsage = serverAuth",
+                "subjectAltName = @alt_names",
+                "[alt_names]",
+                "DNS.1 = localhost",
+                "IP.1 = 127.0.0.1",
+                f"IP.2 = {lan_ip}",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    run_openssl(
+        [
+            "req",
+            "-new",
+            "-key",
+            str(server_key),
+            "-out",
+            str(server_csr),
+            "-subj",
+            "/CN=futures-dashboard",
+        ]
+    )
+    run_openssl(
+        [
+            "x509",
+            "-req",
+            "-in",
+            str(server_csr),
+            "-CA",
+            str(ca_crt),
+            "-CAkey",
+            str(ca_key),
+            "-CAcreateserial",
+            "-out",
+            str(server_crt),
+            "-days",
+            "825",
+            "-sha256",
+            "-extfile",
+            str(san_file),
+            "-extensions",
+            "v3_req",
+        ]
+    )
+    issued_for.write_text(lan_ip, encoding="utf-8")
+    return server_crt, server_key
+
+
+def start_https_server() -> ThreadingHTTPServer | None:
+    try:
+        cert_file, key_file = ensure_pwa_tls(lan_address())
+        server = ThreadingHTTPServer((HOST, HTTPS_PORT), DashboardHandler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    except (OSError, RuntimeError, ssl.SSLError) as error:
+        print(f"HTTPS для PWA не запущен: {error}")
+        return None
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+def lan_address() -> str:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.168.0.1", 80))
+        address = sock.getsockname()[0]
+    except OSError:
+        address = "192.168.0.103"
+    finally:
+        sock.close()
+    if isinstance(address, str) and address != "":
+        return address
+    return "192.168.0.103"
+
+
 def main() -> int:
+    lan_ip = lan_address()
+    threading.Thread(target=load_indicator_reliability, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
-    print(f"Дашборд: http://{HOST}:{PORT}")
+    https_server = start_https_server()
+    print(f"Дашборд: http://127.0.0.1:{PORT}")
+    print(f"В локальной сети: http://{lan_ip}:{PORT}")
+    if https_server is not None:
+        print(f"PWA: https://127.0.0.1:{HTTPS_PORT}")
+        print(f"PWA в локальной сети: https://{lan_ip}:{HTTPS_PORT}")
+        print(f"Сертификат для телефона: http://{lan_ip}:{PORT}/pwa-ca.crt")
     print("Остановка: Ctrl+C")
     try:
         server.serve_forever()
@@ -661,6 +1037,9 @@ def main() -> int:
         print("\nСервер остановлен.")
     finally:
         server.server_close()
+        if https_server is not None:
+            https_server.shutdown()
+            https_server.server_close()
     return 0
 
 
