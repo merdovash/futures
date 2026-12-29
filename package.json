@@ -1,0 +1,10 @@
+{
+  "name": "futures",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node -e \"console.log('futures: python service, no frontend build')\"",
+    "preview": "node scripts/preview.mjs",
+    "start": "node scripts/preview.mjs"
+  }
+}

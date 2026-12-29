@@ -1214,6 +1214,47 @@
       z-index: 40;
     }
     .card-backdrop[hidden] { display: none; }
+    .login-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+    }
+    .login-gate[hidden] { display: none; }
+    .login-card {
+      width: min(420px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px 20px 18px;
+    }
+    .login-card h2 { margin: 0 0 8px; font-size: 22px; }
+    .login-card p { margin: 0 0 16px; color: var(--muted); line-height: 1.45; }
+    .login-card a.login-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 40px;
+      border-radius: 8px;
+      background: #243044;
+      border: 1px solid var(--line);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .portal-user {
+      max-width: 140px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+      font-size: 12px;
+      padding: 0 8px;
+    }
+    .portal-user[hidden] { display: none; }
     .indicator-card {
       width: min(560px, 100%);
       max-height: calc(100vh - 40px);
@@ -1399,6 +1440,13 @@
   </style>
 </head>
 <body>
+  <div class="login-gate" id="login-gate" hidden>
+    <div class="login-card">
+      <h2>Дашборд фильтров плана</h2>
+      <p>Вход общий с порталом: одна сессия на все сервисы. После входа Walt можно подключить уже на этой странице.</p>
+      <a class="login-btn" id="portal-login" href="#">Войти через Portal</a>
+    </div>
+  </div>
   <header>
     <div class="header-start">
       <button class="icon-btn back-btn" id="header-back" type="button" title="Назад" aria-label="Назад" hidden>
@@ -1419,6 +1467,12 @@
       </div>
     </div>
     <div class="header-actions">
+      <span class="portal-user" id="portal-user" hidden></span>
+      <button class="icon-btn" id="portal-logout" type="button" title="Выйти" aria-label="Выйти" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4v-2H6V6h4V4zm3.6 4.4L16.2 11H9v2h7.2l-2.6 2.6L15 17l5-5-5-5-1.4 1.4z"/>
+        </svg>
+      </button>
       <button class="icon-btn" id="pwa-install" type="button" title="На экран" aria-label="На экран" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41V15z"/>
@@ -4350,19 +4404,80 @@
       closePwaHelp();
     });
 
-    syncHeaderOffset();
-    applyMainView();
-    loadWatchlist().catch((error) => setError(error.message));
-    loadTradeStats().catch((error) => setError(error.message));
-    loadSettings().catch((error) => setError(error.message));
-    loadWaltStatus().catch((error) => setError(error.message));
-    setInterval(() => {
+    const loginGateEl = document.getElementById("login-gate");
+    const portalLoginEl = document.getElementById("portal-login");
+    const portalUserEl = document.getElementById("portal-user");
+    const portalLogoutEl = document.getElementById("portal-logout");
+
+    function portalLoginHref(portalUrl) {
+      const base = String(portalUrl || "").replace(/\/$/, "");
+      if (!base) return "/";
+      const url = new URL(base);
+      url.searchParams.set("return", window.location.href);
+      return url.toString();
+    }
+
+    function showLoginGate(portalUrl) {
+      portalLoginEl.href = portalLoginHref(portalUrl);
+      loginGateEl.hidden = false;
+      document.body.classList.add("page-scroll-lock");
+    }
+
+    function showPortalUser(user) {
+      if (!user || !user.email) {
+        portalUserEl.hidden = true;
+        portalLogoutEl.hidden = true;
+        portalUserEl.textContent = "";
+        return;
+      }
+      portalUserEl.hidden = false;
+      portalLogoutEl.hidden = false;
+      portalUserEl.textContent = user.email;
+      portalUserEl.title = user.email;
+    }
+
+    async function ensurePortalAuth() {
+      const response = await fetch("/api/auth/me");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Не удалось проверить вход");
+      if (payload.authRequired && !payload.user) {
+        showLoginGate(payload.portalUrl);
+        return false;
+      }
+      loginGateEl.hidden = true;
+      showPortalUser(payload.user);
+      return true;
+    }
+
+    portalLogoutEl.addEventListener("click", async () => {
+      try {
+        await fetch("/api/auth/logout", { method: "POST" });
+      } finally {
+        window.location.reload();
+      }
+    });
+
+    function startDashboard() {
+      syncHeaderOffset();
+      applyMainView();
       loadWatchlist().catch((error) => setError(error.message));
       loadTradeStats().catch((error) => setError(error.message));
       loadSettings().catch((error) => setError(error.message));
       loadWaltStatus().catch((error) => setError(error.message));
-      loadLedger().catch((error) => setError(error.message));
-    }, 60000);
+      setInterval(() => {
+        loadWatchlist().catch((error) => setError(error.message));
+        loadTradeStats().catch((error) => setError(error.message));
+        loadSettings().catch((error) => setError(error.message));
+        loadWaltStatus().catch((error) => setError(error.message));
+        loadLedger().catch((error) => setError(error.message));
+      }, 60000);
+    }
+
+    ensurePortalAuth()
+      .then((ok) => {
+        if (ok) startDashboard();
+      })
+      .catch((error) => setError(error.message));
   </script>
 </body>
 </html>

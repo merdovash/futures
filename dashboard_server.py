@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import ssl
@@ -40,6 +41,14 @@ from check_plan_filters import (
     watch_group_name,
 )
 from trade_ledger import ledger_payload, sync_if_connected
+from portal_auth import (
+    PortalAuthError,
+    auth_me_payload,
+    auth_required,
+    load_env_file,
+    logout_via_portal,
+    user_from_cookie,
+)
 from walt_mcp import (
     WaltMcpError,
     execute_preview,
@@ -75,6 +84,20 @@ POSITIONS_FILE = ROOT / "cache" / "agent_positions.json"
 TRADE_STATS_FILE = ROOT / "cache" / "agent_trade_stats.json"
 FEE_FILE = ROOT / "platform_fee.json"
 POSITION_SIDES = frozenset({"long", "short"})
+PUBLIC_GET_PATHS = frozenset(
+    {
+        "/",
+        "/index.html",
+        "/api/auth/me",
+        "/pwa-ca.crt",
+        "/manifest.webmanifest",
+        "/sw.js",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+        "/favicon.ico",
+    }
+)
 MSK = timezone(timedelta(hours=3))
 POSITIONS_REFRESH_TTL = timedelta(seconds=15)
 LIGHTER_PRICE_TTL = timedelta(seconds=60)
@@ -887,8 +910,35 @@ class DashboardHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_bytes(status, "application/json; charset=utf-8", body)
 
+    def cookie_header(self) -> str:
+        value = self.headers.get("Cookie")
+        if value is None:
+            return ""
+        return value
+
+    def require_portal_user(self) -> bool:
+        if not auth_required():
+            return True
+        try:
+            user = user_from_cookie(self.cookie_header())
+        except PortalAuthError as error:
+            self.send_json(502, {"error": str(error)})
+            return False
+        if user is None:
+            self.send_json(401, {"error": "Требуется вход"})
+            return False
+        return True
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/api/auth/me":
+            try:
+                self.send_json(200, auth_me_payload(self.cookie_header()))
+            except PortalAuthError as error:
+                self.send_json(502, {"error": str(error)})
+            return
+        if parsed.path not in PUBLIC_GET_PATHS and not self.require_portal_user():
+            return
         if parsed.path in {"/", "/index.html"}:
             if not DASHBOARD_FILE.exists():
                 self.send_json(500, {"error": "Файл dashboard.html не найден."})
@@ -993,6 +1043,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/api/auth/logout":
+            try:
+                set_cookies = logout_via_portal(self.cookie_header())
+            except PortalAuthError as error:
+                self.send_json(502, {"error": str(error)})
+                return
+            body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for cookie in set_cookies:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if not self.require_portal_user():
+            return
         if parsed.path not in {
             "/api/positions",
             "/api/trade-stats",
@@ -1206,17 +1274,56 @@ def lan_address() -> str:
     return "192.168.0.103"
 
 
+def parse_listen_args(argv: list[str]) -> tuple[str, int, bool]:
+    load_env_file()
+    host = os.environ.get("HOST", HOST).strip() or HOST
+    port_raw = os.environ.get("PORT", str(PORT)).strip() or str(PORT)
+    try:
+        port = int(port_raw)
+    except ValueError:
+        port = PORT
+    enable_https = True
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--host" and index + 1 < len(argv):
+            host = argv[index + 1]
+            index += 2
+            continue
+        if arg == "--port" and index + 1 < len(argv):
+            try:
+                port = int(argv[index + 1])
+            except ValueError as error:
+                raise RuntimeError("Параметр --port должен быть числом.") from error
+            enable_https = False
+            index += 2
+            continue
+        index += 1
+    if os.environ.get("PORTAL_URL", "").strip() != "":
+        enable_https = False
+    disable_https = os.environ.get("DISABLE_PWA_HTTPS", "").strip().lower()
+    if disable_https in {"1", "true", "yes"}:
+        enable_https = False
+    os.environ["HOST"] = host
+    os.environ["PORT"] = str(port)
+    return host, port, enable_https
+
+
 def main() -> int:
+    host, port, enable_https = parse_listen_args(sys.argv[1:])
     lan_ip = lan_address()
     threading.Thread(target=load_indicator_reliability, daemon=True).start()
-    server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
-    https_server = start_https_server()
-    print(f"Дашборд: http://127.0.0.1:{PORT}")
-    print(f"В локальной сети: http://{lan_ip}:{PORT}")
+    server = ThreadingHTTPServer((host, port), DashboardHandler)
+    https_server = start_https_server() if enable_https else None
+    print(f"Дашборд: http://127.0.0.1:{port}")
+    if host not in {"127.0.0.1", "localhost"}:
+        print(f"В локальной сети: http://{lan_ip}:{port}")
     if https_server is not None:
         print(f"PWA: https://127.0.0.1:{HTTPS_PORT}")
         print(f"PWA в локальной сети: https://{lan_ip}:{HTTPS_PORT}")
-        print(f"Сертификат для телефона: http://{lan_ip}:{PORT}/pwa-ca.crt")
+        print(f"Сертификат для телефона: http://{lan_ip}:{port}/pwa-ca.crt")
+    if auth_required():
+        print("Вход через portal включён.")
     print("Остановка: Ctrl+C")
     try:
         server.serve_forever()

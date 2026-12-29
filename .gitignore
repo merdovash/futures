@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 cache/
+.env
+.env.local
 platform_fee.json
 platform_fee.tmp
 risk_overrides.json

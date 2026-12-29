@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import secrets
 import threading
 import time
@@ -21,6 +22,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from check_plan_filters import WATCHLIST, risk_plan
+from portal_auth import load_env_file
 
 
 ROOT = Path(__file__).resolve().parent
@@ -32,7 +34,7 @@ AUTH_SERVER = "https://wallettg.net/bot-relay/public-api"
 AUTHORIZE_URL = AUTH_SERVER + "/oauth/v1/authorize"
 TOKEN_URL = AUTH_SERVER + "/oauth/v1/token"
 REGISTER_URL = AUTH_SERVER + "/oauth/v1/register"
-REDIRECT_URI = "http://127.0.0.1:8765/oauth/callback"
+DEFAULT_LOCAL_REDIRECT_URI = "http://127.0.0.1:8765/oauth/callback"
 STANDARD_MARGIN = Decimal("50")
 PROTOCOL_VERSION = "2025-11-25"
 CLIENT_NAME = "Futures dashboard"
@@ -58,6 +60,7 @@ class OAuthTokens:
     refresh_token: str
     expires_at: float
     scope: str
+    redirect_uri: str
 
 
 @dataclass
@@ -65,6 +68,7 @@ class PendingOAuth:
     state: str
     code_verifier: str
     client_id: str
+    redirect_uri: str
 
 
 @dataclass
@@ -247,6 +251,7 @@ def load_tokens() -> OAuthTokens | None:
         refresh_token=refresh_token,
         expires_at=float(expires_at),
         scope=as_text(data.get("scope")),
+        redirect_uri=as_text(data.get("redirect_uri")),
     )
 
 
@@ -258,6 +263,7 @@ def save_tokens(tokens: OAuthTokens) -> None:
         "refresh_token": tokens.refresh_token,
         "expires_at": tokens.expires_at,
         "scope": tokens.scope,
+        "redirect_uri": tokens.redirect_uri,
     }
     tmp_path = TOKEN_FILE.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -275,9 +281,15 @@ def load_pending_oauth() -> PendingOAuth | None:
     state = as_text(data.get("state"))
     verifier = as_text(data.get("code_verifier"))
     client_id = as_text(data.get("client_id"))
+    pending_redirect = as_text(data.get("redirect_uri"))
     if state == "" or verifier == "" or client_id == "":
         return None
-    return PendingOAuth(state=state, code_verifier=verifier, client_id=client_id)
+    return PendingOAuth(
+        state=state,
+        code_verifier=verifier,
+        client_id=client_id,
+        redirect_uri=pending_redirect,
+    )
 
 
 def save_pending_oauth(pending: PendingOAuth) -> None:
@@ -286,6 +298,7 @@ def save_pending_oauth(pending: PendingOAuth) -> None:
         "state": pending.state,
         "code_verifier": pending.code_verifier,
         "client_id": pending.client_id,
+        "redirect_uri": pending.redirect_uri,
     }
     tmp_path = PENDING_OAUTH_FILE.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -297,16 +310,44 @@ def clear_pending_oauth() -> None:
         PENDING_OAUTH_FILE.unlink()
 
 
+def redirect_uri() -> str:
+    load_env_file()
+    explicit = os.environ.get("WALT_REDIRECT_URI", "").strip()
+    if explicit != "":
+        return explicit
+    public_url = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+    if public_url != "":
+        return public_url + "/oauth/callback"
+    domain = os.environ.get("DOMAIN", "").strip()
+    node_env = os.environ.get("NODE_ENV", "").strip()
+    if node_env == "production" and domain != "":
+        subdomain = os.environ.get("FUTURES_SUBDOMAIN", "futures").strip() or "futures"
+        return f"https://{subdomain}.{domain}/oauth/callback"
+    port = os.environ.get("PORT", "8765").strip() or "8765"
+    return f"http://127.0.0.1:{port}/oauth/callback"
+
+
+def stored_redirect_uri(saved: str) -> str:
+    if saved != "":
+        return saved
+    return DEFAULT_LOCAL_REDIRECT_URI
+
+
 def register_client() -> str:
+    current_redirect = redirect_uri()
     tokens = load_tokens()
-    if tokens is not None and tokens.client_id != "":
+    if (
+        tokens is not None
+        and tokens.client_id != ""
+        and stored_redirect_uri(tokens.redirect_uri) == current_redirect
+    ):
         return tokens.client_id
     pending = load_pending_oauth()
-    if pending is not None:
+    if pending is not None and stored_redirect_uri(pending.redirect_uri) == current_redirect:
         return pending.client_id
     body = json.dumps(
         {
-            "redirect_uris": [REDIRECT_URI],
+            "redirect_uris": [current_redirect],
             "client_name": CLIENT_NAME,
             "token_endpoint_auth_method": "none",
             "grant_types": ["authorization_code", "refresh_token"],
@@ -322,22 +363,31 @@ def register_client() -> str:
     payload = json_object(parse_json_bytes(raw))
     client_id = as_text(payload.get("client_id"))
     if status >= 400 or client_id == "":
-        raise WaltMcpError("Не удалось зарегистрировать клиент Walt MCP.")
+        description = as_text(payload.get("error_description")) or as_text(payload.get("error"))
+        raise WaltMcpError(description or "Не удалось зарегистрировать клиент Walt MCP.")
     return client_id
 
 
 def start_oauth() -> str:
     with AUTH_LOCK:
+        current_redirect = redirect_uri()
         client_id = register_client()
         verifier = secrets.token_urlsafe(64)
         challenge = b64url(hashlib.sha256(verifier.encode("ascii")).digest())
         state = secrets.token_urlsafe(24)
-        save_pending_oauth(PendingOAuth(state=state, code_verifier=verifier, client_id=client_id))
+        save_pending_oauth(
+            PendingOAuth(
+                state=state,
+                code_verifier=verifier,
+                client_id=client_id,
+                redirect_uri=current_redirect,
+            )
+        )
         query = urllib.parse.urlencode(
             {
                 "response_type": "code",
                 "client_id": client_id,
-                "redirect_uri": REDIRECT_URI,
+                "redirect_uri": current_redirect,
                 "scope": "perps.trade",
                 "state": state,
                 "code_challenge": challenge,
@@ -373,12 +423,16 @@ def exchange_token(form: dict[str, str]) -> OAuthTokens:
     client_id = form.get("client_id", "")
     if client_id == "" and current is not None:
         client_id = current.client_id
+    redirect = ""
+    if current is not None:
+        redirect = current.redirect_uri
     return OAuthTokens(
         client_id=client_id,
         access_token=access_token,
         refresh_token=refresh_token,
         expires_at=time.time() + lifetime,
-        scope=as_text(payload.get("scope")),
+        scope=as_text(payload.get("scope")) or (current.scope if current is not None else ""),
+        redirect_uri=redirect,
     )
 
 
@@ -399,15 +453,17 @@ def finish_oauth(query: dict[str, list[str]]) -> None:
         pending = load_pending_oauth()
         if pending is None or pending.state != state_values[0]:
             raise WaltMcpError("Сессия входа в Walt устарела. Подключите Walt ещё раз.")
+        current_redirect = stored_redirect_uri(pending.redirect_uri)
         tokens = exchange_token(
             {
                 "grant_type": "authorization_code",
                 "code": code_values[0],
-                "redirect_uri": REDIRECT_URI,
+                "redirect_uri": current_redirect,
                 "client_id": pending.client_id,
                 "code_verifier": pending.code_verifier,
             }
         )
+        tokens.redirect_uri = current_redirect
         save_tokens(tokens)
         clear_pending_oauth()
         reset_session()
