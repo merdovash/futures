@@ -33,6 +33,39 @@
       background: var(--bg);
       color: var(--text);
     }
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(147, 160, 181, 0.42) transparent;
+    }
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    *::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    *::-webkit-scrollbar-thumb {
+      background: rgba(147, 160, 181, 0.38);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background: rgba(186, 198, 216, 0.62);
+      background-clip: padding-box;
+    }
+    *::-webkit-scrollbar-thumb:active {
+      background: rgba(106, 167, 255, 0.7);
+      background-clip: padding-box;
+    }
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    *::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
     header {
       display: flex;
       justify-content: space-between;
@@ -40,6 +73,9 @@
       align-items: center;
       padding: 16px 20px;
       border-bottom: 1px solid var(--line);
+      position: relative;
+      z-index: 50;
+      background: var(--bg);
     }
     .header-start {
       display: flex;
@@ -47,6 +83,7 @@
       align-items: center;
       min-width: 0;
     }
+    .icon-btn.back-btn[hidden] { display: none; }
     .header-actions {
       display: flex;
       gap: 8px;
@@ -124,7 +161,10 @@
     }
     .stack-backdrop {
       position: fixed;
-      inset: 0;
+      top: var(--header-h, 0px);
+      right: 0;
+      bottom: 0;
+      left: 0;
       background: rgba(8, 11, 16, 0.55);
       display: flex;
       justify-content: flex-end;
@@ -159,7 +199,7 @@
     }
     .layout {
       display: grid;
-      grid-template-columns: 300px 1fr 400px;
+      grid-template-columns: 328px 1fr 400px;
       min-height: calc(100vh - 74px);
     }
     .ops-panel {
@@ -301,38 +341,232 @@
       max-height: calc(100vh - 74px);
     }
     .panel:last-child { border-right: 0; border-left: 1px solid var(--line); }
+    #indicator-registry {
+      padding: 16px 14px 20px;
+      background:
+        radial-gradient(120% 70% at 100% 0%, rgba(106, 167, 255, 0.12), transparent 46%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border-left: 1px solid rgba(147, 160, 181, 0.18);
+    }
+    .registry-head { padding: 2px 4px 4px; }
+    #indicator-registry h2 {
+      margin: 2px 0 0;
+      font-size: 28px;
+      letter-spacing: -0.03em;
+    }
+    #indicator-registry #decision {
+      margin: 12px 0 4px;
+      padding: 14px 16px;
+      border-radius: 18px;
+      background: rgba(8, 11, 16, 0.38);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+      line-height: 1.45;
+    }
+    #indicator-registry #notes {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(8, 11, 16, 0.28);
+      border: 1px solid rgba(147, 160, 181, 0.1);
+      line-height: 1.45;
+    }
+    #indicator-registry #notes:empty { display: none; }
+    #watchlist {
+      padding: 14px 12px 18px;
+      background:
+        radial-gradient(120% 70% at 0% 0%, rgba(106, 167, 255, 0.12), transparent 46%),
+        linear-gradient(180deg, #1b2331 0%, #141a24 100%);
+      border-right: 1px solid rgba(147, 160, 181, 0.18);
+    }
+    .watch-panel-head {
+      padding: 4px 6px 12px;
+    }
+    .watch-kicker {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
     .watch-item {
       width: 100%;
       display: flex;
       justify-content: space-between;
-      gap: 8px;
+      align-items: flex-start;
+      gap: 10px;
       margin-bottom: 8px;
       text-align: left;
-      background: #243044;
+      background: rgba(8, 11, 16, 0.34);
       color: var(--text);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 8px 12px;
+      border: 1px solid rgba(147, 160, 181, 0.12);
+      border-radius: 16px;
+      padding: 11px 12px;
       cursor: pointer;
     }
-    .watch-item.active { outline: 1px solid var(--blue); }
+    .watch-item:hover {
+      border-color: rgba(147, 160, 181, 0.28);
+    }
+    .watch-item:focus-visible {
+      outline: 1px solid rgba(106, 167, 255, 0.7);
+      outline-offset: 1px;
+    }
+    .watch-item.active {
+      border-color: rgba(106, 167, 255, 0.42);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(106, 167, 255, 0.16), transparent 55%),
+        rgba(8, 11, 16, 0.42);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+    }
+    .watch-item.has-long {
+      border-color: rgba(61, 190, 122, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(61, 190, 122, 0.14), transparent 52%),
+        rgba(8, 11, 16, 0.38);
+    }
+    .watch-item.has-short {
+      border-color: rgba(226, 91, 91, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(226, 91, 91, 0.14), transparent 52%),
+        rgba(8, 11, 16, 0.38);
+    }
+    .watch-item.has-long.active {
+      border-color: rgba(61, 190, 122, 0.55);
+      box-shadow: 0 0 0 1px rgba(61, 190, 122, 0.22), 0 12px 28px rgba(0, 0, 0, 0.24);
+    }
+    .watch-item.has-short.active {
+      border-color: rgba(226, 91, 91, 0.55);
+      box-shadow: 0 0 0 1px rgba(226, 91, 91, 0.22), 0 12px 28px rgba(0, 0, 0, 0.24);
+    }
+    .watch-item-main {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+      gap: 3px;
+    }
+    .watch-item b {
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .watch-quote {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 13px;
+    }
+    .watch-quote .price {
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .watch-all {
+      margin-bottom: 12px;
+      padding: 14px 14px 13px;
+      border-radius: 18px;
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(106, 167, 255, 0.14), transparent 48%),
+        rgba(8, 11, 16, 0.38);
+      border-color: rgba(147, 160, 181, 0.18);
+    }
+    .watch-all b {
+      display: block;
+      margin-top: 2px;
+      font-size: 22px;
+      letter-spacing: -0.03em;
+    }
+    .watch-all-count {
+      display: inline-flex;
+      align-items: center;
+      justify-self: start;
+      width: fit-content;
+      margin-top: 8px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(147, 160, 181, 0.18);
+    }
     .watch-group {
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 8px;
-      margin-bottom: 8px;
-      background: #141a24;
+      border: 1px solid rgba(147, 160, 181, 0.14);
+      border-radius: 18px;
+      padding: 10px;
+      margin-bottom: 10px;
+      background: rgba(8, 11, 16, 0.28);
     }
     .watch-group summary {
       cursor: pointer;
       list-style: none;
       display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      padding: 2px 2px 4px;
+    }
+    .watch-group summary::-webkit-details-marker { display: none; }
+    .watch-group[open] summary { margin-bottom: 8px; }
+    .watch-group-head {
+      display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
     }
-    .watch-group summary::-webkit-details-marker { display: none; }
-    .watch-group-title { font-weight: 600; }
+    .watch-group-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .watch-group-title::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-right: 1.5px solid var(--muted);
+      border-bottom: 1.5px solid var(--muted);
+      transform: rotate(-45deg);
+      transition: transform 0.15s ease;
+    }
+    .watch-group[open] .watch-group-title::before {
+      transform: rotate(45deg);
+    }
+    .watch-group-money {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .watch-money-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(147, 160, 181, 0.16);
+    }
+    .watch-money-pill.short {
+      color: var(--red);
+      border-color: rgba(226, 91, 91, 0.35);
+      background: rgba(226, 91, 91, 0.12);
+    }
+    .watch-money-pill.long {
+      color: var(--green);
+      border-color: rgba(61, 190, 122, 0.35);
+      background: rgba(61, 190, 122, 0.12);
+    }
+    .watch-money-pill.up {
+      color: var(--green);
+      border-color: rgba(61, 190, 122, 0.28);
+      background: rgba(61, 190, 122, 0.1);
+    }
+    .watch-money-pill.down {
+      color: var(--red);
+      border-color: rgba(226, 91, 91, 0.28);
+      background: rgba(226, 91, 91, 0.1);
+    }
     .ready-dots { display: flex; gap: 6px; align-items: center; }
     .ready-dot {
       width: 10px;
@@ -370,15 +604,33 @@
       gap: 6px;
     }
     .position-chip {
-      margin-top: 4px;
-      padding: 2px 8px;
-      border-radius: 999px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      width: fit-content;
+      max-width: 100%;
+      margin-top: 6px;
+      padding: 6px 10px;
+      border-radius: 14px;
       font-size: 12px;
-      border: 1px solid var(--line);
-      background: #1b2433;
+      font-weight: 600;
+      line-height: 1.3;
+      text-align: left;
+      white-space: normal;
+      border: 1px solid rgba(147, 160, 181, 0.18);
+      background: rgba(255, 255, 255, 0.05);
     }
-    .position-chip.long { color: var(--green); border-color: rgba(61, 190, 122, 0.7); }
-    .position-chip.short { color: var(--red); border-color: rgba(226, 91, 91, 0.7); }
+    .position-chip.long {
+      color: var(--green);
+      border-color: rgba(61, 190, 122, 0.4);
+      background: rgba(61, 190, 122, 0.12);
+    }
+    .position-chip.short {
+      color: var(--red);
+      border-color: rgba(226, 91, 91, 0.4);
+      background: rgba(226, 91, 91, 0.12);
+    }
     .chart-wrap { padding: 16px; }
     canvas {
       width: 100%;
@@ -444,9 +696,6 @@
       letter-spacing: -0.03em;
     }
     .position-close {
-      position: absolute;
-      top: 14px;
-      right: 14px;
       width: 34px;
       height: 34px;
       padding: 0;
@@ -456,7 +705,19 @@
       font-size: 20px;
       line-height: 1;
     }
-    .position-sheet-head { padding: 22px 22px 8px; }
+    .position-sheet-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 20px 20px 8px;
+    }
+    .position-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
     .position-kicker {
       color: var(--muted);
       font-size: 11px;
@@ -528,7 +789,7 @@
     .position-meta {
       display: grid;
       gap: 8px;
-      padding: 16px 22px 22px;
+      padding: 16px 22px 20px;
     }
     .position-meta-row {
       display: flex;
@@ -543,6 +804,21 @@
       font-weight: 600;
       text-align: right;
       font-variant-numeric: tabular-nums;
+    }
+    .position-close-trade {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border-color: rgba(226, 91, 91, 0.45);
+      background: linear-gradient(180deg, rgba(226, 91, 91, 0.22), rgba(226, 91, 91, 0.1));
+      color: #ffb4b4;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .position-close-trade:disabled {
+      opacity: 0.45;
+      cursor: default;
     }
     .risk-form {
       display: grid;
@@ -571,79 +847,134 @@
       padding: 0;
       background: transparent;
     }
-    .watch-all { margin-bottom: 12px; }
-    .tree { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .tree { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
     .tree-group {
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 8px 10px;
-      background: #141a24;
+      border: 1px solid rgba(147, 160, 181, 0.14);
+      border-radius: 18px;
+      padding: 10px;
+      background: rgba(8, 11, 16, 0.28);
     }
     .tree-group.long {
-      border-color: rgba(61, 190, 122, 0.7);
-      background: rgba(61, 190, 122, 0.08);
+      border-color: rgba(61, 190, 122, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(61, 190, 122, 0.12), transparent 52%),
+        rgba(8, 11, 16, 0.32);
     }
     .tree-group.short {
-      border-color: rgba(226, 91, 91, 0.7);
-      background: rgba(226, 91, 91, 0.08);
+      border-color: rgba(226, 91, 91, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(226, 91, 91, 0.12), transparent 52%),
+        rgba(8, 11, 16, 0.32);
     }
     .tree-group.both {
-      border-color: rgba(106, 167, 255, 0.7);
-      background: rgba(106, 167, 255, 0.08);
+      border-color: rgba(106, 167, 255, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(106, 167, 255, 0.12), transparent 52%),
+        rgba(8, 11, 16, 0.32);
     }
     .tree-group.mixed {
-      border-color: rgba(215, 164, 65, 0.7);
-      background: rgba(215, 164, 65, 0.08);
+      border-color: rgba(215, 164, 65, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(215, 164, 65, 0.1), transparent 52%),
+        rgba(8, 11, 16, 0.32);
     }
     .mid { color: var(--amber); }
     .tree-group summary {
       cursor: pointer;
       list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 2px 2px 4px;
     }
     .tree-group summary::-webkit-details-marker { display: none; }
-    .tree-title { font-weight: 600; }
-    .tree-votes { margin-top: 4px; font-size: 12px; }
+    .tree-group[open] summary { margin-bottom: 8px; }
+    .tree-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .tree-title::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-right: 1.5px solid var(--muted);
+      border-bottom: 1.5px solid var(--muted);
+      transform: rotate(-45deg);
+      transition: transform 0.15s ease;
+    }
+    .tree-group[open] .tree-title::before {
+      transform: rotate(45deg);
+    }
+    .tree-votes { margin-top: 0; font-size: 12px; }
     .tree-leaf {
       margin: 8px 0 0;
-      padding: 8px 10px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #10151e;
+      padding: 11px 12px;
+      border: 1px solid rgba(147, 160, 181, 0.12);
+      border-radius: 16px;
+      background: rgba(8, 11, 16, 0.34);
       cursor: pointer;
     }
     .tree-leaf.long {
-      border-color: rgba(61, 190, 122, 0.8);
-      background: rgba(61, 190, 122, 0.1);
+      border-color: rgba(61, 190, 122, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(61, 190, 122, 0.12), transparent 55%),
+        rgba(8, 11, 16, 0.38);
     }
     .tree-leaf.short {
-      border-color: rgba(226, 91, 91, 0.8);
-      background: rgba(226, 91, 91, 0.1);
+      border-color: rgba(226, 91, 91, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(226, 91, 91, 0.12), transparent 55%),
+        rgba(8, 11, 16, 0.38);
     }
     .tree-leaf.both {
-      border-color: rgba(106, 167, 255, 0.8);
-      background: rgba(106, 167, 255, 0.1);
+      border-color: rgba(106, 167, 255, 0.28);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(106, 167, 255, 0.12), transparent 55%),
+        rgba(8, 11, 16, 0.38);
     }
     .tree-leaf.mixed {
-      border-color: rgba(215, 164, 65, 0.8);
-      background: rgba(215, 164, 65, 0.1);
+      border-color: rgba(215, 164, 65, 0.24);
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(215, 164, 65, 0.1), transparent 55%),
+        rgba(8, 11, 16, 0.38);
     }
-    .tree-leaf:hover .tree-leaf-name { color: var(--blue); }
-    .tree-leaf-name { font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .tree-leaf:hover {
+      border-color: rgba(147, 160, 181, 0.28);
+    }
+    .tree-leaf:hover .tree-leaf-name { color: var(--text); }
+    .tree-leaf-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .tree-leaf-help { margin-top: 4px; }
+    .tree-leaf .tree-votes { margin-top: 8px; }
     .tpsl-mark {
-      display: inline-block;
-      padding: 1px 7px;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 600;
       letter-spacing: 0.01em;
+      border: 1px solid rgba(147, 160, 181, 0.14);
     }
     .tpsl-mark.yes { color: var(--green); background: rgba(61, 190, 122, 0.15); }
     .tpsl-mark.partial { color: var(--amber); background: rgba(215, 164, 65, 0.16); }
     .tpsl-mark.no { color: var(--muted); background: rgba(147, 160, 181, 0.14); }
     .card-backdrop {
       position: fixed;
-      inset: 0;
+      top: var(--header-h, 0px);
+      right: 0;
+      bottom: 0;
+      left: 0;
       background: rgba(8, 11, 16, 0.72);
       display: flex;
       align-items: center;
@@ -682,6 +1013,51 @@
     .badge.no { background: rgba(226, 91, 91, 0.15); }
     .votes { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
     .vote-line { font-size: 12px; white-space: nowrap; }
+    .vote-tally {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    #watchlist .vote-tally,
+    #indicator-registry .vote-tally {
+      padding: 5px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(147, 160, 181, 0.12);
+    }
+    .decision-votes { margin: 6px 0; }
+    .vote-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .vote-chip i {
+      display: inline-block;
+      width: 0;
+      height: 0;
+    }
+    .vote-chip.long { color: var(--green); }
+    .vote-chip.long i {
+      border-left: 4px solid transparent;
+      border-right: 4px solid transparent;
+      border-bottom: 7px solid var(--green);
+    }
+    .vote-chip.short { color: var(--red); }
+    .vote-chip.short i {
+      border-left: 4px solid transparent;
+      border-right: 4px solid transparent;
+      border-top: 7px solid var(--red);
+    }
+    .vote-chip.abstain { color: var(--muted); }
+    .vote-chip.abstain i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
     .legend { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--muted); }
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
     .error { color: var(--red); padding: 16px; }
@@ -703,23 +1079,27 @@
       .watch-backdrop {
         display: block;
         position: fixed;
-        inset: 0;
+        top: var(--header-h, 0px);
+        right: 0;
+        bottom: 0;
+        left: 0;
         background: rgba(8, 11, 16, 0.55);
         z-index: 25;
       }
       .watch-backdrop[hidden] { display: none; }
       #watchlist {
         position: fixed;
-        top: 0;
+        top: var(--header-h, 0px);
         left: 0;
         bottom: 0;
-        width: min(320px, 88vw);
+        width: min(340px, 90vw);
         max-height: none;
         z-index: 26;
         transform: translateX(-105%);
         transition: transform 0.2s ease;
-        border-right: 1px solid var(--line);
+        border-right: 1px solid rgba(147, 160, 181, 0.18);
         border-bottom: 0;
+        box-shadow: 18px 0 48px rgba(0, 0, 0, 0.35);
       }
       body.watch-open #watchlist { transform: none; }
     }
@@ -728,6 +1108,11 @@
 <body>
   <header>
     <div class="header-start">
+      <button class="icon-btn back-btn" id="header-back" type="button" title="Назад" aria-label="Назад" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15.4 5.4 13.98 4 6 12l7.98 8 1.42-1.4L8.83 12z"/>
+        </svg>
+      </button>
       <button class="icon-btn menu-btn" id="watch-open" type="button" title="Инструменты" aria-label="Инструменты">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/>
@@ -784,11 +1169,14 @@
         <div id="ops-trades"></div>
       </section>
     </main>
-    <aside class="panel">
-      <h2 id="asset-title">Фильтры</h2>
+    <aside class="panel" id="indicator-registry">
+      <div class="registry-head">
+        <span class="watch-kicker">Индикаторы</span>
+        <h2 id="asset-title">Фильтры</h2>
+      </div>
       <div class="muted" id="decision"></div>
       <div class="tree" id="tree"></div>
-      <div class="muted" id="notes" style="margin-top:12px"></div>
+      <div class="muted" id="notes"></div>
     </aside>
   </div>
   <div class="stack-backdrop" id="settings-stack" hidden>
@@ -853,14 +1241,19 @@
   </div>
   <div class="card-backdrop" id="position-card" hidden>
     <div class="indicator-card position-sheet" id="position-sheet" role="dialog" aria-modal="true" aria-labelledby="position-card-title">
-      <button class="position-close" id="position-card-close" type="button" aria-label="Закрыть">×</button>
       <div class="position-sheet-head">
-        <div class="position-kicker">Открытая позиция</div>
-        <h3 id="position-card-title"></h3>
-        <div class="position-pills">
-          <span class="position-pill" id="position-card-side"></span>
-          <span class="position-pill" id="position-card-status"></span>
-          <span class="position-pill" id="position-card-leverage"></span>
+        <div>
+          <div class="position-kicker">Открытая позиция</div>
+          <h3 id="position-card-title"></h3>
+          <div class="position-pills">
+            <span class="position-pill" id="position-card-side"></span>
+            <span class="position-pill" id="position-card-status"></span>
+            <span class="position-pill" id="position-card-leverage"></span>
+          </div>
+        </div>
+        <div class="position-head-actions">
+          <button class="position-close-trade" id="position-card-trade-close" type="button">Закрыть</button>
+          <button class="position-close" id="position-card-close" type="button" aria-label="Закрыть карточку">×</button>
         </div>
       </div>
       <div class="position-hero">
@@ -923,6 +1316,7 @@
     const feeFormEl = document.getElementById("fee-form");
     const settingsStackEl = document.getElementById("settings-stack");
     const headerSelectedEl = document.getElementById("header-selected");
+    const headerBackEl = document.getElementById("header-back");
     const watchBackdropEl = document.getElementById("watch-backdrop");
     const riskCardEl = document.getElementById("risk-card");
     const riskCardTitleEl = document.getElementById("risk-card-title");
@@ -957,6 +1351,7 @@
     const positionCardNetEl = document.getElementById("position-card-net");
     const positionCardDecisionEl = document.getElementById("position-card-decision");
     const positionCardMetaEl = document.getElementById("position-card-meta");
+    const positionCardTradeCloseEl = document.getElementById("position-card-trade-close");
     let openPositionSymbol = "";
     const pwaHelpEl = document.getElementById("pwa-help");
     const pwaHelpTextEl = document.getElementById("pwa-help-text");
@@ -982,6 +1377,8 @@
     let tradeBusy = false;
     const overlayStack = [];
     let overlayHistoryIgnore = 0;
+    const screenStack = [];
+    let screenHistoryLocked = false;
     const INDICATOR_HELP = {
       "4ч свеча актива": {
         summary: "Направление последней закрытой 4-часовой свечи.",
@@ -1140,9 +1537,57 @@
       return `${side}: за ${votesFor}, против ${votesAgainst} из ${total}`;
     }
 
+    function exclusiveVotesFromChecks(checks) {
+      let longVotes = 0;
+      let shortVotes = 0;
+      let abstainVotes = 0;
+      (checks || []).forEach((row) => {
+        if (row.long_ok && !row.short_ok) longVotes += 1;
+        else if (row.short_ok && !row.long_ok) shortVotes += 1;
+        else abstainVotes += 1;
+      });
+      return { longVotes, shortVotes, abstainVotes };
+    }
+
+    function voteSplit(item) {
+      if (item && item.long_votes !== undefined && item.short_votes !== undefined && item.abstain_votes !== undefined) {
+        return {
+          longVotes: Number(item.long_votes) || 0,
+          shortVotes: Number(item.short_votes) || 0,
+          abstainVotes: Number(item.abstain_votes) || 0,
+        };
+      }
+      return exclusiveVotesFromChecks(item && item.checks);
+    }
+
+    function voteTallyHtml(item) {
+      const split = item && item.longVotes !== undefined ? item : voteSplit(item);
+      return `<span class="vote-tally" title="За лонг ${split.longVotes}, за шорт ${split.shortVotes}, воздержались ${split.abstainVotes}">
+        <span class="vote-chip long"><i></i>${split.longVotes}</span>
+        <span class="vote-chip short"><i></i>${split.shortVotes}</span>
+        <span class="vote-chip abstain"><i></i>${split.abstainVotes}</span>
+      </span>`;
+    }
+
+    function indicatorVoteText(row) {
+      if (row.long_ok && !row.short_ok) return "Голос за лонг";
+      if (row.short_ok && !row.long_ok) return "Голос за шорт";
+      return "Воздержался";
+    }
+
+    function indicatorVoteHtml(row) {
+      if (row.long_ok && !row.short_ok) {
+        return '<span class="vote-chip long" title="За лонг"><i></i></span>';
+      }
+      if (row.short_ok && !row.long_ok) {
+        return '<span class="vote-chip short" title="За шорт"><i></i></span>';
+      }
+      return '<span class="vote-chip abstain" title="Воздержался"><i></i></span>';
+    }
+
     function votePair(item) {
-      const total = item.strategy_count || 1;
-      return `${voteText("Лонг", item.long_for, item.long_against, total)}. ${voteText("Шорт", item.short_for, item.short_against, total)}`;
+      const split = voteSplit(item);
+      return `За лонг ${split.longVotes}, за шорт ${split.shortVotes}, воздержались ${split.abstainVotes}`;
     }
 
     function sideClass(side, votesFor, votesAgainst) {
@@ -1168,10 +1613,7 @@
     }
 
     function groupVoteHtml(group) {
-      const total = group.strategy_count || 1;
-      const longCls = sideClass("long", group.long_for, group.long_against);
-      const shortCls = sideClass("short", group.short_for, group.short_against);
-      return `<span class="${longCls}">${voteText("Лонг", group.long_for, group.long_against, total)}</span>. <span class="${shortCls}">${voteText("Шорт", group.short_for, group.short_against, total)}</span>`;
+      return voteTallyHtml(group);
     }
 
     function indicatorHelp(name) {
@@ -1209,7 +1651,7 @@
       openIndicatorName = name;
       indicatorCardTitleEl.textContent = row.name;
       indicatorCardGroupEl.textContent = row.group || "";
-      indicatorCardNowEl.textContent = `Лонг: за ${row.long_for}, против ${row.long_against}. Шорт: за ${row.short_for}, против ${row.short_against}. ${row.detail}`;
+      indicatorCardNowEl.textContent = `${indicatorVoteText(row)}. ${row.detail}`;
       indicatorCardMeasuresEl.textContent = help.measures;
       indicatorCardLongEl.textContent = help.longRule;
       indicatorCardShortEl.textContent = help.shortRule;
@@ -1225,11 +1667,7 @@
       return `<div class="tree-leaf ${leafClass(row)}" data-indicator="${row.name}">
         <div class="tree-leaf-name">${row.name}${tpSlMarkHtml(help)}</div>
         <div class="muted tree-leaf-help">${help.summary}</div>
-        <div class="tree-votes">
-          <span class="${row.long_ok ? "long" : "neutral"}">Лонг: за ${row.long_for}, против ${row.long_against}</span>
-          ·
-          <span class="${row.short_ok ? "short" : "neutral"}">Шорт: за ${row.short_for}, против ${row.short_against}</span>
-        </div>
+        <div class="tree-votes"><span class="vote-tally">${indicatorVoteHtml(row)}</span></div>
         <div class="muted">${row.detail}</div>
       </div>`;
     }
@@ -1310,11 +1748,28 @@
       </button>`;
     }
 
+    function netMarginPct(position) {
+      const net = Number(position.pnl_after_fee);
+      const margin = Number(position.margin_quote);
+      if (!Number.isFinite(net) || !Number.isFinite(margin) || margin === 0) return null;
+      return net / margin * 100;
+    }
+
     function positionChipHtml(item) {
       const position = item.position;
       if (!position || !position.side) return "";
       const sideText = position.side === "short" ? "шорт" : "лонг";
-      return `<button class="position-chip ${position.side}" data-position-symbol="${item.symbol}" type="button">позиция ${sideText} <span class="${pnlClass(position)}">${pnlText(position)}</span></button>`;
+      const moneyText = position.pnl_after_fee === null || position.pnl_after_fee === undefined
+        ? "доход н/д"
+        : signedMoney(position.pnl_after_fee);
+      const tone = netPnlClass(position);
+      let pctHtml = "";
+      const pct = netMarginPct(position);
+      if (pct !== null) {
+        const pctSign = pct > 0 ? "+" : "";
+        pctHtml = `<span class="${tone}">${pctSign}${pct.toFixed(2)}% к марже</span>`;
+      }
+      return `<button class="position-chip ${position.side}" data-position-symbol="${item.symbol}" type="button" title="Чистая прибыль после комиссии"><span>позиция ${sideText}</span><span class="${tone}">${moneyText}</span>${pctHtml}</button>`;
     }
 
     function autoClosePrice(autoClose, keys) {
@@ -1375,6 +1830,31 @@
       return position.side === "short" ? "Макс. цена безубыточности" : "Мин. цена безубыточности";
     }
 
+    function breakEvenGap(position) {
+      const price = Number(position.mark_price);
+      const breakEven = Number(position.break_even_price);
+      if (!Number.isFinite(price) || !Number.isFinite(breakEven)) return null;
+      if (position.side === "short") return breakEven - price;
+      return price - breakEven;
+    }
+
+    function breakEvenGapText(position) {
+      const gap = breakEvenGap(position);
+      if (gap === null) return "";
+      const distance = fmt(Math.abs(gap), 5);
+      if (gap > 0) return `опережаем на ${distance}`;
+      if (gap < 0) return `отстаем на ${distance}`;
+      return "на уровне безубыточности";
+    }
+
+    function breakEvenGapClass(position) {
+      const gap = breakEvenGap(position);
+      if (gap === null) return "";
+      if (gap > 0) return "up";
+      if (gap < 0) return "down";
+      return "";
+    }
+
     function positionMetricHtml(label, value, cls, sub, subCls) {
       const subHtml = sub ? `<span class="sub ${subCls || ""}">${sub}</span>` : "";
       return `<div class="position-metric">
@@ -1386,6 +1866,22 @@
 
     function positionMetaRow(label, value) {
       return `<div class="position-meta-row"><span>${label}</span><b>${value}</b></div>`;
+    }
+
+    function levelPctFromEntry(position, level) {
+      const entry = Number(position.avg_entry_price);
+      const price = Number(level);
+      if (!Number.isFinite(entry) || entry === 0 || !Number.isFinite(price)) return null;
+      const raw = (price - entry) / entry * 100;
+      return position.side === "short" ? -raw : raw;
+    }
+
+    function levelText(position, level) {
+      if (!level) return "нет";
+      const pct = levelPctFromEntry(position, level);
+      if (pct === null) return fmt(level, 5);
+      const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
+      return `${fmt(level, 5)} (${sign}${Math.abs(pct).toFixed(2)}%)`;
     }
 
     function closePositionCard() {
@@ -1411,7 +1907,7 @@
       positionCardDecisionEl.innerHTML = [
         positionMetricHtml("Текущая цена", fmt(position.mark_price, 5), "", "", ""),
         positionMetricHtml("Прирост", growthText(position), growthClass(position), signedMoney(position.pnl_quote), moneyTone(position.pnl_quote)),
-        positionMetricHtml(breakEvenLabel(position), fmt(position.break_even_price, 5), "", "", ""),
+        positionMetricHtml(breakEvenLabel(position), fmt(position.break_even_price, 5), "", breakEvenGapText(position), breakEvenGapClass(position)),
         positionMetricHtml("Вход", fmt(position.avg_entry_price, 5), "", "", ""),
       ].join("");
       positionCardMetaEl.innerHTML = [
@@ -1419,12 +1915,30 @@
         positionMetaRow("Маржа", position.margin_quote ? `${position.margin_quote} USDT` : "нет"),
         positionMetaRow("Ликвидация", fmt(position.liquidation_price, 5)),
         positionMetaRow("Фандинг", position.funding_paid_quote || "нет"),
-        positionMetaRow("Тейк", levels.takeProfit ? fmt(levels.takeProfit, 5) : "нет"),
-        positionMetaRow("Стоп", levels.stopLoss ? fmt(levels.stopLoss, 5) : "нет"),
+        positionMetaRow("Тейк", levelText(position, levels.takeProfit)),
+        positionMetaRow("Стоп", levelText(position, levels.stopLoss)),
       ].join("");
+      renderPositionCloseButton(position.symbol);
       const wasOpen = !positionCardEl.hidden;
       positionCardEl.hidden = false;
       if (!wasOpen) rememberOverlayOpen("position");
+    }
+
+    function renderPositionCloseButton(symbol) {
+      const connected = Boolean(waltStatus && waltStatus.connected && waltStatus.can_trade);
+      positionCardTradeCloseEl.textContent = "Закрыть";
+      positionCardTradeCloseEl.disabled = !connected || tradeBusy;
+      positionCardTradeCloseEl.title = connected
+        ? `Закрыть позицию ${symbol}`
+        : "Сначала подключите Walt";
+      positionCardTradeCloseEl.setAttribute("aria-label", `Закрыть позицию ${symbol}`);
+    }
+
+    async function closePositionFromCard() {
+      const symbol = openPositionSymbol;
+      if (!symbol) return;
+      await requestTradePreview("close", "", symbol);
+      if (!tradeCardEl.hidden) closePositionCard();
     }
 
     function refreshOpenPositionCard() {
@@ -1439,33 +1953,42 @@
 
     function watchItemHtml(item) {
       const active = viewMode !== "all-stats" && item.symbol === currentSymbol ? "active" : "";
-      const total = item.strategy_count || 0;
-      const longCls = sideClass("long", item.long_for, item.long_against);
-      const shortCls = sideClass("short", item.short_for, item.short_against);
-      return `<div class="watch-item ${active}" data-symbol="${item.symbol}" role="button" tabindex="0">
-        <span>
+      const side = openPositionSide(item);
+      const sideClassName = side === "short" ? "has-short" : side === "long" ? "has-long" : "";
+      return `<div class="watch-item ${active} ${sideClassName}" data-symbol="${item.symbol}" role="button" tabindex="0">
+        <span class="watch-item-main">
           <span class="watch-head"><b>${item.symbol}</b><span class="ready-dots">${assetReadyDots(item)}</span></span>
-          <span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}
+          <span class="watch-quote"><span class="price">${fmt(item.last_price, 5)}</span>${signed(item.change_24h_pct)}</span>
           ${positionChipHtml(item)}
         </span>
         <span class="votes">
-          <span class="vote-line ${longCls}">Л за ${item.long_for} / против ${item.long_against}</span>
-          <span class="vote-line ${shortCls}">Ш за ${item.short_for} / против ${item.short_against}</span>
-          <span class="muted">из ${total}</span>
+          ${voteTallyHtml(item)}
         </span>
       </div>`;
     }
 
+    function openPositionSide(item) {
+      return item.position && item.position.side ? item.position.side : "";
+    }
+
+    function itemShowsLongReady(item) {
+      return Boolean(item.long_ready) && openPositionSide(item) !== "long";
+    }
+
+    function itemShowsShortReady(item) {
+      return Boolean(item.short_ready) && openPositionSide(item) !== "short";
+    }
+
     function assetReadyDots(item) {
       const dots = [];
-      if (item.long_ready) dots.push('<i class="ready-dot long" title="Лонг по плану"></i>');
-      if (item.short_ready) dots.push('<i class="ready-dot short" title="Шорт по плану"></i>');
+      if (itemShowsLongReady(item)) dots.push('<i class="ready-dot long" title="Лонг по плану"></i>');
+      if (itemShowsShortReady(item)) dots.push('<i class="ready-dot short" title="Шорт по плану"></i>');
       return dots.join("");
     }
 
     function groupReadyDots(items) {
-      const hasLong = items.some((item) => item.long_ready);
-      const hasShort = items.some((item) => item.short_ready);
+      const hasLong = items.some((item) => itemShowsLongReady(item));
+      const hasShort = items.some((item) => itemShowsShortReady(item));
       const dots = [];
       if (hasLong) dots.push('<i class="ready-dot long" title="В группе есть лонг по плану"></i>');
       if (hasShort) dots.push('<i class="ready-dot short" title="В группе есть шорт по плану"></i>');
@@ -1475,8 +1998,8 @@
     function renderMenuReadyDots() {
       const dotsEl = document.getElementById("menu-ready-dots");
       const buttonEl = document.getElementById("watch-open");
-      const hasLong = watchItems.some((item) => item.long_ready);
-      const hasShort = watchItems.some((item) => item.short_ready);
+      const hasLong = watchItems.some((item) => itemShowsLongReady(item));
+      const hasShort = watchItems.some((item) => itemShowsShortReady(item));
       const dots = [];
       if (hasLong) dots.push('<i class="ready-dot long" title="Есть лонг по плану"></i>');
       if (hasShort) dots.push('<i class="ready-dot short" title="Есть шорт по плану"></i>');
@@ -1500,6 +2023,42 @@
       buttonEl.title = "Инструменты";
     }
 
+    function groupMoneyHtml(items) {
+      let shortMargin = 0;
+      let longMargin = 0;
+      let pnl = 0;
+      let hasPosition = false;
+      let pnlKnown = true;
+      items.forEach((item) => {
+        const position = item.position;
+        if (!position || !position.side) return;
+        hasPosition = true;
+        const margin = Number(position.margin_quote);
+        if (Number.isFinite(margin)) {
+          if (position.side === "short") shortMargin += margin;
+          if (position.side === "long") longMargin += margin;
+        }
+        if (position.pnl_after_fee === null || position.pnl_after_fee === undefined) {
+          pnlKnown = false;
+        } else {
+          pnl += Number(position.pnl_after_fee);
+        }
+      });
+      if (!hasPosition) return "";
+      const sign = pnlKnown && pnl > 0 ? "+" : "";
+      const pnlText = pnlKnown ? `${sign}${pnl.toFixed(2)} $` : "н/д";
+      const pnlCls = !pnlKnown ? "" : pnl > 0 ? "up" : pnl < 0 ? "down" : "";
+      const parts = [];
+      if (shortMargin.toFixed(2) !== "0.00") {
+        parts.push(`<span class="watch-money-pill short">шорт ${shortMargin.toFixed(2)} $</span>`);
+      }
+      if (longMargin.toFixed(2) !== "0.00") {
+        parts.push(`<span class="watch-money-pill long">лонг ${longMargin.toFixed(2)} $</span>`);
+      }
+      parts.push(`<span class="watch-money-pill ${pnlCls}" title="Чистая прибыль после комиссии">${pnlText}</span>`);
+      return `<span class="watch-group-money">${parts.join("")}</span>`;
+    }
+
     function groupedWatchItems() {
       const groups = [];
       watchItems.forEach((item) => {
@@ -1519,7 +2078,7 @@
       const allActive = viewMode === "all-stats" ? "active" : "";
       if (!watchGroupsReady) {
         groups.forEach((group) => {
-          const hasSignal = group.items.some((item) => item.long_ready || item.short_ready);
+          const hasSignal = group.items.some((item) => itemShowsLongReady(item) || itemShowsShortReady(item));
           if (hasSignal || group.items.some((item) => item.symbol === currentSymbol)) {
             openWatchGroups.add(group.name);
           }
@@ -1528,17 +2087,22 @@
         saveWatchGroups();
       }
       renderMenuReadyDots();
-      watchlistEl.innerHTML = `<div class="watch-item watch-all ${allActive}" data-all-stats="1" role="button" tabindex="0">
-        <span>
+      watchlistEl.innerHTML = `<div class="watch-panel-head"><span class="watch-kicker">Инструменты</span></div>
+      <div class="watch-item watch-all ${allActive}" data-all-stats="1" role="button" tabindex="0">
+        <span class="watch-item-main">
+          <span class="watch-kicker">Сводка</span>
           <span class="watch-head"><b>Все</b></span>
-          <span class="muted">открыто ${openPositions().length}</span>
+          <span class="watch-all-count">открыто ${openPositions().length}</span>
         </span>
       </div>` + groups.map((group) => {
         const open = openWatchGroups.has(group.name) ? "open" : "";
         return `<details class="watch-group" data-group="${group.name}" ${open}>
           <summary>
-            <span class="watch-group-title">${group.name}</span>
-            <span class="ready-dots">${groupReadyDots(group.items)}</span>
+            <span class="watch-group-head">
+              <span class="watch-group-title">${group.name}</span>
+              <span class="ready-dots">${groupReadyDots(group.items)}</span>
+            </span>
+            ${groupMoneyHtml(group.items)}
           </summary>
           ${group.items.map(watchItemHtml).join("")}
         </details>`;
@@ -1640,8 +2204,48 @@
       headerSelectedEl.textContent = selectedTitle();
     }
 
+    function currentScreen() {
+      return { symbol: currentSymbol, viewMode: viewMode };
+    }
+
+    function sameScreen(left, right) {
+      return left.symbol === right.symbol && left.viewMode === right.viewMode;
+    }
+
+    function rememberCurrentScreen() {
+      if (screenHistoryLocked) return;
+      const screen = currentScreen();
+      const last = screenStack[screenStack.length - 1];
+      if (last && sameScreen(last, screen)) return;
+      screenStack.push(screen);
+      updateBackButton();
+    }
+
+    function topOpenOverlay() {
+      if (overlayStack.length) return overlayStack[overlayStack.length - 1];
+      const order = ["trade", "pwa", "indicator", "position", "risk", "settings", "watch"];
+      for (const id of order) {
+        if (overlayIsOpen(id)) return id;
+      }
+      return "";
+    }
+
+    function canGoBack() {
+      return Boolean(topOpenOverlay()) || screenStack.length > 0;
+    }
+
+    function updateBackButton() {
+      headerBackEl.hidden = !canGoBack();
+      syncHeaderOffset();
+    }
+
     function isAdaptiveLayout() {
       return window.matchMedia("(max-width: 1100px)").matches;
+    }
+
+    function syncHeaderOffset() {
+      const header = document.querySelector("header");
+      document.documentElement.style.setProperty("--header-h", `${header.offsetHeight}px`);
     }
 
     function overlayIsOpen(id) {
@@ -1691,10 +2295,11 @@
     }
 
     function rememberOverlayOpen(id) {
-      if (!isAdaptiveLayout()) return;
-      if (overlayStack[overlayStack.length - 1] === id) return;
-      overlayStack.push(id);
-      history.pushState({ dashboardOverlay: id, dashboardOverlayDepth: overlayStack.length }, "");
+      if (isAdaptiveLayout() && overlayStack[overlayStack.length - 1] !== id) {
+        overlayStack.push(id);
+        history.pushState({ dashboardOverlay: id, dashboardOverlayDepth: overlayStack.length }, "");
+      }
+      updateBackButton();
     }
 
     function hideOverlay(id, fromPopstate) {
@@ -1702,10 +2307,42 @@
       applyOverlayHidden(id);
       const index = overlayStack.lastIndexOf(id);
       if (index !== -1) overlayStack.splice(index, 1);
+      updateBackButton();
       if (!wasOpen || fromPopstate || !isAdaptiveLayout()) return;
       if (history.state && history.state.dashboardOverlay === id) {
         overlayHistoryIgnore += 1;
         history.back();
+      }
+    }
+
+    async function goBack() {
+      const overlay = topOpenOverlay();
+      if (overlay) {
+        hideOverlay(overlay, false);
+        return;
+      }
+      const previous = screenStack.pop();
+      if (!previous) {
+        updateBackButton();
+        return;
+      }
+      screenHistoryLocked = true;
+      try {
+        if (previous.viewMode === "all-stats") {
+          currentSymbol = previous.symbol;
+          showAllStats();
+        } else {
+          if (previous.symbol !== currentSymbol || !currentAsset) {
+            await loadAsset(previous.symbol);
+          }
+          if (previous.viewMode === "asset-stats") showAssetStats();
+          else showAssetChart();
+        }
+      } catch (error) {
+        setError(error.message);
+      } finally {
+        screenHistoryLocked = false;
+        updateBackButton();
       }
     }
 
@@ -1752,6 +2389,7 @@
       waltConnectEl.hidden = connected;
       if (!connected) {
         waltStatusEl.textContent = "Walt не подключён. Сделки идут через MCP после входа.";
+        if (!positionCardEl.hidden && openPositionSymbol) renderPositionCloseButton(openPositionSymbol);
         return;
       }
       const balance = waltStatus.balance_usdt === null || waltStatus.balance_usdt === undefined
@@ -1759,6 +2397,7 @@
         : `${waltStatus.balance_usdt} USDT`;
       const tradeText = waltStatus.can_trade ? "торговля доступна" : "торговля недоступна";
       waltStatusEl.textContent = `Walt подключён, ${tradeText}, свободно ${balance}.`;
+      if (!positionCardEl.hidden && openPositionSymbol) renderPositionCloseButton(openPositionSymbol);
     }
 
     function renderTradeBar() {
@@ -1858,13 +2497,15 @@
       renderTradeBar();
     }
 
-    async function requestTradePreview(action, side) {
-      if (!currentAsset || tradeBusy) return;
+    async function requestTradePreview(action, side, symbol) {
+      const tradeSymbol = symbol || (currentAsset && currentAsset.symbol);
+      if (!tradeSymbol || tradeBusy) return;
       tradeBusy = true;
       renderTradeBar();
+      if (!positionCardEl.hidden) renderPositionCloseButton(tradeSymbol);
       setError("");
       try {
-        const body = { symbol: currentAsset.symbol, action };
+        const body = { symbol: tradeSymbol, action };
         if (side) body.side = side;
         const response = await fetch("/api/trade/preview", {
           method: "POST",
@@ -1877,6 +2518,7 @@
       } finally {
         tradeBusy = false;
         renderTradeBar();
+        if (!positionCardEl.hidden && openPositionSymbol) renderPositionCloseButton(openPositionSymbol);
       }
     }
 
@@ -1910,6 +2552,7 @@
     function applyMainView() {
       const statsView = viewMode !== "chart";
       updateHeaderSelected();
+      updateBackButton();
       chartWrapEl.classList.toggle("stats-view", statsView);
       canvas.hidden = statsView;
       legendEl.hidden = statsView;
@@ -1927,6 +2570,7 @@
     }
 
     function showAssetChart() {
+      if (viewMode !== "chart") rememberCurrentScreen();
       viewMode = "chart";
       applyMainView();
       if (currentAsset) {
@@ -1936,11 +2580,13 @@
     }
 
     function showAssetStats() {
+      if (viewMode !== "asset-stats") rememberCurrentScreen();
       viewMode = "asset-stats";
       applyMainView();
     }
 
     function showAllStats() {
+      if (viewMode !== "all-stats") rememberCurrentScreen();
       viewMode = "all-stats";
       applyMainView();
     }
@@ -1948,15 +2594,10 @@
     function renderChecks(asset) {
       currentAsset = asset;
       titleEl.textContent = asset.symbol;
-      const total = asset.strategy_count || asset.checks.length;
-      const longText = voteText("Лонг", asset.long_for, asset.long_against, total);
-      const shortText = voteText("Шорт", asset.short_for, asset.short_against, total);
       const longGate = asset.long_ready ? "все фильтры за лонг" : "лонг не собран";
       const shortGate = asset.short_ready ? "все фильтры за шорт" : "шорт не собран";
-      const longDecisionCls = sideClass("long", asset.long_for, asset.long_against);
-      const shortDecisionCls = sideClass("short", asset.short_for, asset.short_against);
       const positionLine = positionStatusLine(currentPosition());
-      decisionEl.innerHTML = `<div>${positionLine}</div><span class="${longDecisionCls}">${longText}</span>. <span class="${shortDecisionCls}">${shortText}</span>. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
+      decisionEl.innerHTML = `<div>${positionLine}</div><div class="decision-votes">${voteTallyHtml(asset)}</div>${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
       const groups = asset.groups || [];
       treeEl.innerHTML = groups.map((group) => {
         const open = closedTreeGroups.has(group.name) ? "" : "open";
@@ -2052,6 +2693,7 @@
     }
 
     async function loadAsset(symbol) {
+      if (symbol !== currentSymbol || viewMode !== "chart") rememberCurrentScreen();
       currentSymbol = symbol;
       viewMode = "chart";
       updateHeaderSelected();
@@ -2338,6 +2980,10 @@
       }
     });
 
+    headerBackEl.addEventListener("click", () => {
+      goBack().catch((error) => setError(error.message));
+    });
+
     document.getElementById("watch-open").addEventListener("click", () => {
       openWatchMenu();
     });
@@ -2347,6 +2993,7 @@
     });
 
     window.addEventListener("resize", () => {
+      syncHeaderOffset();
       if (!isAdaptiveLayout()) closeWatchMenu();
       else syncOpenOverlaysToHistory();
     });
@@ -2454,6 +3101,10 @@
 
     document.getElementById("position-card-close").addEventListener("click", () => {
       closePositionCard();
+    });
+
+    positionCardTradeCloseEl.addEventListener("click", () => {
+      closePositionFromCard().catch((error) => setError(error.message));
     });
 
     function openSettingsStack() {
@@ -2626,6 +3277,7 @@
       closePwaHelp();
     });
 
+    syncHeaderOffset();
     loadWatchlist().catch((error) => setError(error.message));
     loadTradeStats().catch((error) => setError(error.message));
     loadSettings().catch((error) => setError(error.message));

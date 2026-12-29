@@ -104,19 +104,38 @@ def check_payload(row: CheckRow) -> dict[str, object]:
     }
 
 
+def exclusive_vote_counts(checks: list[CheckRow]) -> tuple[int, int, int]:
+    long_votes = 0
+    short_votes = 0
+    abstain_votes = 0
+    for row in checks:
+        if row.long_ok and not row.short_ok:
+            long_votes += 1
+        elif row.short_ok and not row.long_ok:
+            short_votes += 1
+        else:
+            abstain_votes += 1
+    return long_votes, short_votes, abstain_votes
+
+
 def group_payload(group: StrategyGroup) -> dict[str, object]:
+    long_votes, short_votes, abstain_votes = exclusive_vote_counts(group.checks)
     return {
         "name": group.name,
         "long_for": group.long_for,
         "long_against": group.long_against,
         "short_for": group.short_for,
         "short_against": group.short_against,
+        "long_votes": long_votes,
+        "short_votes": short_votes,
+        "abstain_votes": abstain_votes,
         "strategy_count": group.strategy_count,
         "checks": [check_payload(row) for row in group.checks],
     }
 
 
 def analysis_payload(analysis: AssetAnalysis) -> dict[str, object]:
+    long_votes, short_votes, abstain_votes = exclusive_vote_counts(analysis.checks)
     return {
         "symbol": analysis.symbol,
         "checked_at_msk": analysis.checked_at_msk,
@@ -135,6 +154,9 @@ def analysis_payload(analysis: AssetAnalysis) -> dict[str, object]:
         "long_against": analysis.long_against,
         "short_for": analysis.short_for,
         "short_against": analysis.short_against,
+        "long_votes": long_votes,
+        "short_votes": short_votes,
+        "abstain_votes": abstain_votes,
         "strategy_count": analysis.strategy_count,
         "leverage": analysis.leverage,
         "take_profit_pct": analysis.take_profit_pct,
@@ -627,6 +649,9 @@ def watchlist_payload() -> dict[str, object]:
                 "long_against": analysis.long_against,
                 "short_for": analysis.short_for,
                 "short_against": analysis.short_against,
+                "long_votes": exclusive_vote_counts(analysis.checks)[0],
+                "short_votes": exclusive_vote_counts(analysis.checks)[1],
+                "abstain_votes": exclusive_vote_counts(analysis.checks)[2],
                 "strategy_count": analysis.strategy_count,
                 "position": (
                     position_with_pnl(
