@@ -33,6 +33,49 @@
       padding: 16px 20px;
       border-bottom: 1px solid var(--line);
     }
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+    }
+    .stack-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 11, 16, 0.55);
+      display: flex;
+      justify-content: flex-end;
+      z-index: 30;
+    }
+    .stack-backdrop[hidden] { display: none; }
+    .stack-panel {
+      width: min(420px, 100%);
+      height: 100%;
+      background: var(--panel);
+      border-left: 1px solid var(--line);
+      padding: 18px 20px 20px;
+      overflow: auto;
+    }
+    .stack-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .stack-head h2 { margin: 0; font-size: 18px; }
     h1 { margin: 0; font-size: 20px; }
     .muted { color: var(--muted); font-size: 13px; }
     button {
@@ -47,6 +90,61 @@
       display: grid;
       grid-template-columns: 300px 1fr 400px;
       min-height: calc(100vh - 74px);
+    }
+    .ops-panel {
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+      padding: 16px 20px 20px;
+    }
+    .ops-panel h2 { margin: 0 0 8px; font-size: 18px; }
+    .ops-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .ops-trade {
+      display: grid;
+      grid-template-columns: 90px 70px 1fr 90px 110px;
+      gap: 8px;
+      padding: 8px 0;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .settings-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: end;
+      margin: 12px 0;
+    }
+    .settings-form label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .settings-form input {
+      background: #243044;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
+      width: 140px;
+    }
+    .fee-history {
+      display: grid;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .fee-history-row {
+      display: grid;
+      grid-template-columns: 90px 1fr;
+      gap: 8px;
+      font-size: 13px;
+      padding: 6px 0;
+      border-top: 1px solid var(--line);
     }
     .panel {
       background: var(--panel);
@@ -63,6 +161,12 @@
       gap: 8px;
       margin-bottom: 8px;
       text-align: left;
+      background: #243044;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
     }
     .watch-item.active { outline: 1px solid var(--blue); }
     .watch-group {
@@ -118,6 +222,16 @@
       align-items: center;
       gap: 6px;
     }
+    .position-chip {
+      margin-top: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--line);
+      background: #1b2433;
+    }
+    .position-chip.long { color: var(--green); border-color: rgba(61, 190, 122, 0.7); }
+    .position-chip.short { color: var(--red); border-color: rgba(226, 91, 91, 0.7); }
     .chart-wrap { padding: 16px; }
     canvas {
       width: 100%;
@@ -139,6 +253,22 @@
       padding: 10px;
     }
     .stat b { display: block; margin-top: 4px; }
+    .stat.profit {
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      color: inherit;
+      font: inherit;
+    }
+    .stat.profit.active { outline: 1px solid var(--blue); }
+    .chart-wrap.stats-view canvas,
+    .chart-wrap.stats-view .legend { display: none; }
+    .ops-inline {
+      border-top: 0;
+      padding: 0;
+      background: transparent;
+    }
+    .watch-all { margin-bottom: 12px; }
     .tree { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
     .tree-group {
       border: 1px solid var(--line);
@@ -174,8 +304,40 @@
       margin: 8px 0 0 8px;
       padding: 8px 0 0 12px;
       border-left: 1px solid var(--line);
+      cursor: pointer;
     }
+    .tree-leaf:hover .tree-leaf-name { color: var(--blue); }
     .tree-leaf-name { font-size: 13px; }
+    .tree-leaf-help { margin-top: 4px; }
+    .card-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 11, 16, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 20;
+    }
+    .card-backdrop[hidden] { display: none; }
+    .indicator-card {
+      width: min(560px, 100%);
+      max-height: calc(100vh - 40px);
+      overflow: auto;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 18px 16px;
+    }
+    .indicator-card h3 { margin: 0 28px 8px 0; font-size: 18px; }
+    .indicator-card h4 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+    .indicator-card p { margin: 0; line-height: 1.45; }
+    .card-close {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+    }
+    .indicator-card { position: relative; }
     .ok { color: var(--green); }
     .no { color: var(--red); }
     .badge {
@@ -196,6 +358,9 @@
       .panel { border: 0; border-bottom: 1px solid var(--line); }
       .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       canvas { height: 340px; }
+      .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ops-trade { grid-template-columns: 1fr 1fr; }
+      .fee-history-row { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -205,7 +370,14 @@
       <h1>Дашборд фильтров плана</h1>
       <div class="muted" id="status">Загрузка рынка...</div>
     </div>
-    <button id="refresh" type="button">Обновить</button>
+    <div class="header-actions">
+      <button id="refresh" type="button">Обновить</button>
+      <button class="icon-btn" id="settings-open" type="button" title="Настройки" aria-label="Настройки">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.83 14.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.23.4.32.64.22l2.39-.96c.5.39 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .44-.18.49-.42l.36-2.54c.59-.24 1.13-.55 1.63-.94l2.39.96c.24.1.51 0 .64-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
+        </svg>
+      </button>
+    </div>
   </header>
   <div class="layout">
     <aside class="panel" id="watchlist"></aside>
@@ -220,6 +392,12 @@
         <span><i class="swatch" style="background:#7d8cff"></i>SMA18</span>
         <span>последняя свеча ещё формируется</span>
       </div>
+      <section class="ops-panel ops-inline" id="ops-stats" hidden>
+        <h2 id="ops-title">Статистика операций</h2>
+        <div class="muted" id="ops-period">Статистика ещё не собрана.</div>
+        <div class="ops-grid" id="ops-totals"></div>
+        <div id="ops-trades"></div>
+      </section>
     </main>
     <aside class="panel">
       <h2 id="asset-title">Фильтры</h2>
@@ -228,21 +406,218 @@
       <div class="muted" id="notes" style="margin-top:12px"></div>
     </aside>
   </div>
+  <div class="stack-backdrop" id="settings-stack" hidden>
+    <aside class="stack-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="stack-head">
+        <h2 id="settings-title">Настройки</h2>
+        <button id="settings-close" type="button">Закрыть</button>
+      </div>
+      <div class="muted" id="settings-current">Комиссия ещё не загружена.</div>
+      <form class="settings-form" id="fee-form">
+        <label>
+          Комиссия площадки за одну сторону, %
+          <input id="fee-percent" name="fee_percent" type="text" inputmode="decimal" autocomplete="off">
+        </label>
+        <button type="submit">Сохранить</button>
+      </form>
+      <div class="muted">При смене ставки старая запись остаётся. Для прошлой операции берётся ставка на её дату.</div>
+      <div class="fee-history" id="fee-history"></div>
+    </aside>
+  </div>
+  <div class="card-backdrop" id="position-card" hidden>
+    <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="position-card-title">
+      <button class="card-close" id="position-card-close" type="button">Закрыть</button>
+      <h3 id="position-card-title"></h3>
+      <div class="muted" id="position-card-side"></div>
+      <h4>Текущий доход</h4>
+      <p id="position-card-pnl"></p>
+      <h4>Вход</h4>
+      <p id="position-card-entry"></p>
+      <h4>Размер и маржа</h4>
+      <p id="position-card-size"></p>
+      <h4>Ликвидация и фандинг</h4>
+      <p id="position-card-risk"></p>
+      <h4>Тейк и стоп</h4>
+      <p id="position-card-close-levels"></p>
+    </div>
+  </div>
+  <div class="card-backdrop" id="indicator-card" hidden>
+    <div class="indicator-card" role="dialog" aria-modal="true" aria-labelledby="indicator-card-title">
+      <button class="card-close" id="indicator-card-close" type="button">Закрыть</button>
+      <h3 id="indicator-card-title"></h3>
+      <div class="muted" id="indicator-card-group"></div>
+      <h4>Сейчас на графике</h4>
+      <p id="indicator-card-now"></p>
+      <h4>Что измеряет</h4>
+      <p id="indicator-card-measures"></p>
+      <h4>Когда голос за лонг</h4>
+      <p id="indicator-card-long"></p>
+      <h4>Когда голос за шорт</h4>
+      <p id="indicator-card-short"></p>
+      <h4>Где фильтр чаще ошибается</h4>
+      <p id="indicator-card-weak"></p>
+    </div>
+  </div>
   <script>
     const watchlistEl = document.getElementById("watchlist");
     const statsEl = document.getElementById("stats");
     const treeEl = document.getElementById("tree");
     const notesEl = document.getElementById("notes");
+    const opsStatsEl = document.getElementById("ops-stats");
+    const opsTitleEl = document.getElementById("ops-title");
+    const opsPeriodEl = document.getElementById("ops-period");
+    const opsTotalsEl = document.getElementById("ops-totals");
+    const opsTradesEl = document.getElementById("ops-trades");
+    const chartWrapEl = document.querySelector(".chart-wrap");
+    const legendEl = document.querySelector(".legend");
+    const settingsCurrentEl = document.getElementById("settings-current");
+    const feePercentEl = document.getElementById("fee-percent");
+    const feeHistoryEl = document.getElementById("fee-history");
+    const feeFormEl = document.getElementById("fee-form");
+    const settingsStackEl = document.getElementById("settings-stack");
     const statusEl = document.getElementById("status");
     const errorEl = document.getElementById("error");
     const titleEl = document.getElementById("asset-title");
     const decisionEl = document.getElementById("decision");
     const canvas = document.getElementById("chart");
     const ctx = canvas.getContext("2d");
+    const positionCardEl = document.getElementById("position-card");
+    const positionCardTitleEl = document.getElementById("position-card-title");
+    const positionCardSideEl = document.getElementById("position-card-side");
+    const positionCardPnlEl = document.getElementById("position-card-pnl");
+    const positionCardEntryEl = document.getElementById("position-card-entry");
+    const positionCardSizeEl = document.getElementById("position-card-size");
+    const positionCardRiskEl = document.getElementById("position-card-risk");
+    const positionCardCloseEl = document.getElementById("position-card-close-levels");
+    const indicatorCardEl = document.getElementById("indicator-card");
+    const indicatorCardTitleEl = document.getElementById("indicator-card-title");
+    const indicatorCardGroupEl = document.getElementById("indicator-card-group");
+    const indicatorCardNowEl = document.getElementById("indicator-card-now");
+    const indicatorCardMeasuresEl = document.getElementById("indicator-card-measures");
+    const indicatorCardLongEl = document.getElementById("indicator-card-long");
+    const indicatorCardShortEl = document.getElementById("indicator-card-short");
+    const indicatorCardWeakEl = document.getElementById("indicator-card-weak");
     let currentSymbol = "NVDA";
+    let currentAsset = null;
+    let viewMode = "chart";
+    let tradeStats = null;
+    let openIndicatorName = "";
+    const INDICATOR_HELP = {
+      "4ч свеча актива": {
+        summary: "Направление последней закрытой 4-часовой свечи.",
+        measures: "Сравнивает закрытие и открытие последней уже закрытой 4-часовой свечи актива. Формирующаяся свеча в решение не входит.",
+        longRule: "Лонг разрешён, только если закрытая свеча бычья: закрытие выше открытия.",
+        shortRule: "Шорт разрешён, только если закрытая свеча медвежья: закрытие ниже открытия.",
+        weak: "Одна свеча часто оказывается шумом. После сильного хода свеча может закрыться в сторону сделки уже слишком поздно.",
+      },
+      "SMA6 / SMA18": {
+        summary: "Короткий и средний тренд по средним закрытия.",
+        measures: "SMA6 — средняя цена закрытия последних 6 четырёхчасовых свечей, примерно сутки. SMA18 — средняя последних 18 свечей, примерно трое суток.",
+        longRule: "Лонг разрешён, если цена выше SMA6 и SMA6 не ниже SMA18.",
+        shortRule: "Шорт разрешён, если цена ниже SMA6 и SMA6 не выше SMA18. Если цена между средними или средние спорят, вход пропускается.",
+        weak: "Средние запаздывают. В боковике цена часто пилит SMA6 и SMA18, и фильтр даёт ложные разрешения.",
+      },
+      "Фильтр рынка": {
+        summary: "Не входить против закрытой свечи рынка.",
+        measures: "Для акций и индексов смотрит последнюю закрытую 4-часовую свечу US100 и SPY. Для крипты, кроме самого BTC, смотрит BTC. Для металлов, сырья и валют отдельный индексный фильтр не ставится.",
+        longRule: "Лонг акции или индекса разрешён, если US100 не медвежий и US100 со SPY не смотрят в разные стороны. Лонг крипты разрешён, если BTC не медвежий.",
+        shortRule: "Шорт акции или индекса разрешён, если US100 не бычий и индексы не спорят. Шорт крипты разрешён, если BTC не бычий. Для BTC, металлов, сырья и валют фильтр голосует за обе стороны.",
+        weak: "Рынок может развернуться уже после закрытия свечи. Фильтр не выбирает сам актив, он только запрещает вход против фона.",
+      },
+      "Не догонять ход": {
+        summary: "Не открывать сделку после уже пройденного тейка.",
+        measures: "Сравнивает изменение цены актива за 24 часа с его обычным тейком. Для большинства активов порог 4%, для Gram 6%, для рассчитанных имён — их собственный тейк.",
+        longRule: "Лонг разрешён, если актив за 24 часа ещё не вырос больше своего тейка.",
+        shortRule: "Шорт разрешён, если актив за 24 часа ещё не упал больше своего тейка.",
+        weak: "Фильтр не говорит, где входить. Он только запрещает догонять уже сделанный ход в ту же сторону.",
+      },
+      "Диапазон vs стоп": {
+        summary: "Стоп должен переживать обычный шум суток.",
+        measures: "Сравнивает диапазон цены за 24 часа с двумя стопами актива.",
+        longRule: "Лонг разрешён, если диапазон суток не шире двух стопов. Иначе актив в этот день только наблюдается.",
+        shortRule: "Шорт использует то же правило: если сутки уже шире двух стопов, вход в обе стороны пропускается.",
+        weak: "Широкий диапазон может быть началом тренда, а не только шумом. Фильтр в такой день просто не даёт открывать сделку.",
+      },
+      "Календарь": {
+        summary: "Запрет новых входов вокруг событий и тонкой сессии.",
+        measures: "Проверяет окна событий недели, выходные и 1 января для акций и индексов, а также первые 30 минут после открытия США с 17:30 до 18:00 МСК.",
+        longRule: "Лонг разрешён, если сейчас нет календарного запрета. За 30 минут до события и 30 минут после него новые входы не открываются.",
+        shortRule: "Шорт использует тот же календарный запрет. Для акций и индексов дополнительно закрыты выходные, 1 января и первые полчаса американской сессии.",
+        weak: "Календарь не предсказывает направление. Он только убирает вход в момент, когда цена часто дёргается на новости или открытии.",
+      },
+      "Три 4ч свечи": {
+        summary: "Продолжается ход или уже сломался.",
+        measures: "Смотрит направление последних трёх закрытых 4-часовых свечей. Плюс — бычья, минус — медвежья, ноль — доджи.",
+        longRule: "Лонг разрешён, если среди трёх свечей хотя бы две бычьи и последняя закрытая свеча тоже бычья.",
+        shortRule: "Шорт разрешён, если среди трёх свечей хотя бы две медвежьи и последняя закрытая свеча тоже медвежья.",
+        weak: "Серия из трёх свечей может сломаться на следующей. Фильтр запаздывает и не показывает место входа.",
+      },
+      "Край диапазона": {
+        summary: "Не входить у самого края суточного хода.",
+        measures: "Считает, где текущая цена стоит между минимумом и максимумом последних 24 часов.",
+        longRule: "Лонг разрешён, если цена ещё не в верхних 20% диапазона суток.",
+        shortRule: "Шорт разрешён, если цена ещё не в нижних 20% диапазона суток.",
+        weak: "В сильном тренде цена может долго идти у края диапазона. Фильтр тогда запрещает вход по продолжению.",
+      },
+      "Фандинг": {
+        summary: "Не держать сторону, которую уже дорого финансировать.",
+        measures: "Сравнивает последнюю часовую ставку фандинга с обычным ориентиром 0,0032%.",
+        longRule: "Лонг разрешён, если фандинг не выше обычного или платят не лонги. Если данных нет, фильтр вход не запрещает.",
+        shortRule: "Шорт разрешён, если фандинг не выше обычного или платят не шорты. Если данных нет, фильтр вход не запрещает.",
+        weak: "Высокий фандинг может держаться долго и сам по себе не разворачивает цену.",
+      },
+      "Объём контракта": {
+        summary: "На тонком рынке стоп чаще исполняется с проскальзыванием.",
+        measures: "Смотрит суточный оборот контракта в долларах. Свечи Walt объёма не содержат.",
+        longRule: "Лонг разрешён, если суточный оборот не ниже 2 000 000 USD.",
+        shortRule: "Шорт использует то же правило: тонкий рынок запрещает вход в обе стороны.",
+        weak: "Объём не даёт направления. Крупный оборот бывает и перед разворотом.",
+      },
+    };
     let watchItems = [];
+    const WATCH_GROUPS_KEY = "futures.dashboard.openWatchGroups";
+    const TREE_GROUPS_KEY = "futures.dashboard.openTreeGroups";
     const openWatchGroups = new Set();
+    const closedTreeGroups = new Set();
     let watchGroupsReady = false;
+
+    function readStoredNames(key) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return null;
+        return parsed.filter((name) => typeof name === "string");
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function writeStoredNames(key, names) {
+      localStorage.setItem(key, JSON.stringify([...names]));
+    }
+
+    function restoreNodeState() {
+      const storedWatch = readStoredNames(WATCH_GROUPS_KEY);
+      if (storedWatch) {
+        storedWatch.forEach((name) => openWatchGroups.add(name));
+        watchGroupsReady = true;
+      }
+      const storedTree = readStoredNames(TREE_GROUPS_KEY);
+      if (storedTree) {
+        storedTree.forEach((name) => closedTreeGroups.add(name));
+      }
+    }
+
+    function saveWatchGroups() {
+      writeStoredNames(WATCH_GROUPS_KEY, openWatchGroups);
+    }
+
+    function saveTreeGroups() {
+      writeStoredNames(TREE_GROUPS_KEY, closedTreeGroups);
+    }
+
+    restoreNodeState();
 
     function fmt(value, digits) {
       if (value === null || value === undefined) return "—";
@@ -292,9 +667,42 @@
       return `<span class="${longCls}">${voteText("Лонг", group.long_for, group.long_against, total)}</span>. <span class="${shortCls}">${voteText("Шорт", group.short_for, group.short_against, total)}</span>`;
     }
 
+    function indicatorHelp(name) {
+      return INDICATOR_HELP[name] || {
+        summary: "Описание этого фильтра ещё не записано.",
+        measures: "Описание этого фильтра ещё не записано.",
+        longRule: "Правило лонга ещё не записано.",
+        shortRule: "Правило шорта ещё не записано.",
+        weak: "Слабое место ещё не записано.",
+      };
+    }
+
+    function closeIndicatorCard() {
+      openIndicatorName = "";
+      indicatorCardEl.hidden = true;
+    }
+
+    function openIndicatorCard(name) {
+      if (!currentAsset) return;
+      const row = (currentAsset.checks || []).find((item) => item.name === name);
+      if (!row) return;
+      const help = indicatorHelp(name);
+      openIndicatorName = name;
+      indicatorCardTitleEl.textContent = row.name;
+      indicatorCardGroupEl.textContent = row.group || "";
+      indicatorCardNowEl.textContent = `Лонг: за ${row.long_for}, против ${row.long_against}. Шорт: за ${row.short_for}, против ${row.short_against}. ${row.detail}`;
+      indicatorCardMeasuresEl.textContent = help.measures;
+      indicatorCardLongEl.textContent = help.longRule;
+      indicatorCardShortEl.textContent = help.shortRule;
+      indicatorCardWeakEl.textContent = help.weak;
+      indicatorCardEl.hidden = false;
+    }
+
     function renderLeaf(row) {
-      return `<div class="tree-leaf">
+      const help = indicatorHelp(row.name);
+      return `<div class="tree-leaf" data-indicator="${row.name}">
         <div class="tree-leaf-name">${row.name}</div>
+        <div class="muted tree-leaf-help">${help.summary}</div>
         <div class="tree-votes">
           <span class="${row.long_ok ? "long" : "neutral"}">Лонг: за ${row.long_for}, против ${row.long_against}</span>
           ·
@@ -304,22 +712,79 @@
       </div>`;
     }
 
+    function pnlText(position) {
+      if (position.pnl_quote === null || position.pnl_quote === undefined) return "доход н/д";
+      const pnl = Number(position.pnl_quote);
+      const sign = pnl > 0 ? "+" : "";
+      let text = `${sign}${pnl.toFixed(2)} $`;
+      if (position.pnl_margin_pct !== null && position.pnl_margin_pct !== undefined) {
+        const pct = Number(position.pnl_margin_pct);
+        const pctSign = pct > 0 ? "+" : "";
+        text += ` (${pctSign}${pct.toFixed(2)}% к марже)`;
+      }
+      return text;
+    }
+
+    function pnlClass(position) {
+      if (position.pnl_quote === null || position.pnl_quote === undefined) return "";
+      const pnl = Number(position.pnl_quote);
+      if (pnl > 0) return "up";
+      if (pnl < 0) return "down";
+      return "";
+    }
+
+    function positionChipHtml(item) {
+      const position = item.position;
+      if (!position || !position.side) return "";
+      const sideText = position.side === "short" ? "шорт" : "лонг";
+      return `<button class="position-chip ${position.side}" data-position-symbol="${item.symbol}" type="button">позиция ${sideText} <span class="${pnlClass(position)}">${pnlText(position)}</span></button>`;
+    }
+
+    function closeLevelsText(autoClose) {
+      if (!autoClose) return "Тейк и стоп не выставлены.";
+      const takeProfit = autoClose.take_profit_price || autoClose.takeProfitPrice || autoClose.tp;
+      const stopLoss = autoClose.stop_loss_price || autoClose.stopLossPrice || autoClose.sl;
+      if (!takeProfit && !stopLoss) return "Уровни тейка и стопа в снимке не разобраны.";
+      return `Тейк: ${takeProfit || "нет"}. Стоп: ${stopLoss || "нет"}.`;
+    }
+
+    function closePositionCard() {
+      positionCardEl.hidden = true;
+    }
+
+    function openPositionCard(symbol) {
+      const item = watchItems.find((entry) => entry.symbol === symbol);
+      if (!item || !item.position) return;
+      const position = item.position;
+      const sideText = position.side === "short" ? "шорт" : "лонг";
+      positionCardTitleEl.textContent = `${position.symbol}: открытая позиция`;
+      positionCardSideEl.textContent = `${sideText}, статус ${position.status || "open"}`;
+      positionCardPnlEl.textContent = `${pnlText(position)}. Цена сейчас ${fmt(position.mark_price, 5)}, вход ${position.avg_entry_price || "нет"}.`;
+      positionCardPnlEl.className = pnlClass(position);
+      positionCardEntryEl.textContent = `Цена входа ${position.avg_entry_price || "нет"}, плечо ${position.leverage || "нет"}×.`;
+      positionCardSizeEl.textContent = `Размер ${position.value_base || "нет"}, маржа ${position.margin_quote || "нет"} USDT.`;
+      positionCardRiskEl.textContent = `Ликвидация ${position.liquidation_price || "нет"}. Фандинг по позиции ${position.funding_paid_quote || "нет"}.`;
+      positionCardCloseEl.textContent = closeLevelsText(position.auto_close);
+      positionCardEl.hidden = false;
+    }
+
     function watchItemHtml(item) {
-      const active = item.symbol === currentSymbol ? "active" : "";
+      const active = viewMode !== "all-stats" && item.symbol === currentSymbol ? "active" : "";
       const total = item.strategy_count || 0;
       const longCls = sideClass("long", item.long_for, item.long_against);
       const shortCls = sideClass("short", item.short_for, item.short_against);
-      return `<button class="watch-item ${active}" data-symbol="${item.symbol}" type="button">
+      return `<div class="watch-item ${active}" data-symbol="${item.symbol}" role="button" tabindex="0">
         <span>
           <span class="watch-head"><b>${item.symbol}</b><span class="ready-dots">${assetReadyDots(item)}</span></span>
           <span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}
+          ${positionChipHtml(item)}
         </span>
         <span class="votes">
           <span class="vote-line ${longCls}">Л за ${item.long_for} / против ${item.long_against}</span>
           <span class="vote-line ${shortCls}">Ш за ${item.short_for} / против ${item.short_against}</span>
           <span class="muted">из ${total}</span>
         </span>
-      </button>`;
+      </div>`;
     }
 
     function assetReadyDots(item) {
@@ -354,6 +819,7 @@
 
     function renderWatchlist() {
       const groups = groupedWatchItems();
+      const allActive = viewMode === "all-stats" ? "active" : "";
       if (!watchGroupsReady) {
         groups.forEach((group) => {
           const hasSignal = group.items.some((item) => item.long_ready || item.short_ready);
@@ -362,8 +828,14 @@
           }
         });
         watchGroupsReady = true;
+        saveWatchGroups();
       }
-      watchlistEl.innerHTML = groups.map((group) => {
+      watchlistEl.innerHTML = `<div class="watch-item watch-all ${allActive}" data-all-stats="1" role="button" tabindex="0">
+        <span>
+          <span class="watch-head"><b>Все</b></span>
+          <span class="muted">статистика без графика</span>
+        </span>
+      </div>` + groups.map((group) => {
         const open = openWatchGroups.has(group.name) ? "open" : "";
         return `<details class="watch-group" data-group="${group.name}" ${open}>
           <summary>
@@ -375,8 +847,40 @@
       }).join("");
     }
 
+    function tradesForView() {
+      const trades = tradeStats && Array.isArray(tradeStats.trades) ? tradeStats.trades : [];
+      if (viewMode === "all-stats") return trades;
+      return trades.filter((trade) => String(trade.ticker || "").toUpperCase() === currentSymbol);
+    }
+
+    function profitForSymbol(symbol) {
+      const trades = tradeStats && Array.isArray(tradeStats.trades) ? tradeStats.trades : [];
+      return trades
+        .filter((trade) => String(trade.ticker || "").toUpperCase() === String(symbol || "").toUpperCase())
+        .reduce((sum, trade) => sum + (Number(trade.result_after_close_fee) || 0), 0);
+    }
+
+    function allProfit() {
+      if (!tradeStats || !tradeStats.totals) return 0;
+      const totals = tradeStats.totals;
+      const fundingUnknown = totals.funding === null || totals.funding === undefined;
+      const value = fundingUnknown ? totals.result_after_fees : totals.result_after_fees_and_funding;
+      const number = Number(value);
+      return Number.isNaN(number) ? 0 : number;
+    }
+
+    function profitWidgetHtml(label, value, currency) {
+      const active = viewMode === "asset-stats" || viewMode === "all-stats" ? "active" : "";
+      return `<button class="stat profit ${active}" id="profit-widget" type="button">
+        <span class="muted">${label}</span>
+        <b class="${moneyClass(value)}">${moneyText(value, currency)}</b>
+      </button>`;
+    }
+
     function renderStats(asset) {
+      const currency = tradeStats && tradeStats.currency ? tradeStats.currency : "USDT";
       statsEl.innerHTML = `
+        ${profitWidgetHtml("Прибыль", profitForSymbol(asset.symbol), currency)}
         <div class="stat"><span class="muted">Цена</span><b>${fmt(asset.last_price, 5)}</b></div>
         <div class="stat"><span class="muted">24ч</span><b>${signed(asset.change_24h_pct)}</b></div>
         <div class="stat"><span class="muted">SMA6 / SMA18</span><b>${fmt(asset.sma_fast, 5)} / ${fmt(asset.sma_slow, 5)}</b></div>
@@ -387,7 +891,51 @@
       `;
     }
 
+    function renderAllStatsHeader() {
+      const currency = tradeStats && tradeStats.currency ? tradeStats.currency : "USDT";
+      statsEl.innerHTML = profitWidgetHtml("Прибыль", allProfit(), currency);
+      titleEl.textContent = "Все";
+      decisionEl.textContent = "Статистика операций по всем активам. График скрыт.";
+      treeEl.innerHTML = "";
+      notesEl.innerHTML = "";
+    }
+
+    function applyMainView() {
+      const statsView = viewMode !== "chart";
+      chartWrapEl.classList.toggle("stats-view", statsView);
+      canvas.hidden = statsView;
+      legendEl.hidden = statsView;
+      opsStatsEl.hidden = !statsView;
+      if (viewMode === "all-stats") {
+        renderAllStatsHeader();
+      } else if (currentAsset) {
+        renderStats(currentAsset);
+      }
+      if (tradeStats) renderTradeStats(tradeStats);
+      renderWatchlist();
+    }
+
+    function showAssetChart() {
+      viewMode = "chart";
+      applyMainView();
+      if (currentAsset) {
+        renderChecks(currentAsset);
+        drawChart(currentAsset);
+      }
+    }
+
+    function showAssetStats() {
+      viewMode = "asset-stats";
+      applyMainView();
+    }
+
+    function showAllStats() {
+      viewMode = "all-stats";
+      applyMainView();
+    }
+
     function renderChecks(asset) {
+      currentAsset = asset;
       titleEl.textContent = asset.symbol;
       const total = asset.strategy_count || asset.checks.length;
       const longText = voteText("Лонг", asset.long_for, asset.long_against, total);
@@ -398,17 +946,19 @@
       const shortDecisionCls = sideClass("short", asset.short_for, asset.short_against);
       decisionEl.innerHTML = `<span class="${longDecisionCls}">${longText}</span>. <span class="${shortDecisionCls}">${shortText}</span>. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
       const groups = asset.groups || [];
-      treeEl.innerHTML = groups.map((group) => `
-        <details class="tree-group ${groupClass(group)}" open>
+      treeEl.innerHTML = groups.map((group) => {
+        const open = closedTreeGroups.has(group.name) ? "" : "open";
+        return `<details class="tree-group ${groupClass(group)}" data-tree-group="${group.name}" ${open}>
           <summary>
             <div class="tree-title">${group.name}</div>
             <div class="tree-votes">${groupVoteHtml(group)}</div>
           </summary>
           ${group.checks.map(renderLeaf).join("")}
-        </details>
-      `).join("");
+        </details>`;
+      }).join("");
       notesEl.innerHTML = asset.notes.map((note) => `<div>${note}</div>`).join("") +
         "<div>Это сверка фильтров, а не команда открывать сделку.</div>";
+      if (openIndicatorName) openIndicatorCard(openIndicatorName);
     }
 
     function drawChart(asset) {
@@ -488,14 +1038,152 @@
 
     async function loadAsset(symbol) {
       currentSymbol = symbol;
+      viewMode = "chart";
       renderWatchlist();
       const response = await fetch(`/api/asset?symbol=${encodeURIComponent(symbol)}`);
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Ошибка загрузки актива");
-      renderStats(payload);
+      currentAsset = payload;
       renderChecks(payload);
+      applyMainView();
       drawChart(payload);
       statusEl.textContent = `Обновлено: ${payload.checked_at_msk} МСК`;
+    }
+
+    function moneyText(value, currency) {
+      if (value === null || value === undefined || value === "") return "н/д";
+      const number = Number(value);
+      if (Number.isNaN(number)) return String(value);
+      const sign = number > 0 ? "+" : "";
+      return `${sign}${number.toFixed(2)} ${currency}`;
+    }
+
+    function moneyClass(value) {
+      const number = Number(value);
+      if (Number.isNaN(number) || number === 0) return "";
+      return number > 0 ? "up" : "down";
+    }
+
+    function renderTradeStats(payload) {
+      const currency = payload.currency || "USDT";
+      const totals = payload.totals || {};
+      const period = payload.period || {};
+      if (!payload.updated_at_msk) {
+        opsPeriodEl.textContent = "Статистика ещё не собрана.";
+        opsTotalsEl.innerHTML = "";
+        opsTradesEl.innerHTML = "";
+        return;
+      }
+      const days = period.requested_days || "н/д";
+      const trades = tradesForView();
+      if (viewMode === "all-stats") {
+        opsTitleEl.textContent = "Статистика операций: все активы";
+        opsPeriodEl.textContent = `Период ${days} дн.: ${period.from || "н/д"} — ${period.to || "н/д"}. Снимок ${payload.updated_at_msk} МСК.`;
+        const outcome = totals.result_after_fees_and_funding;
+        const fundingUnknown = totals.funding === null || totals.funding === undefined;
+        opsTotalsEl.innerHTML = `
+          <div class="stat"><span class="muted">Закрытых сделок</span><b>${totals.closed_trades ?? 0}</b></div>
+          <div class="stat"><span class="muted">В плюсе / в минусе</span><b>${totals.in_profit_after_close_fee ?? 0} / ${totals.at_loss_after_close_fee ?? 0}</b></div>
+          <div class="stat"><span class="muted">Результат до комиссий</span><b class="${moneyClass(totals.result_before_fees)}">${moneyText(totals.result_before_fees, currency)}</b></div>
+          <div class="stat"><span class="muted">Комиссии</span><b>${moneyText(totals.fees, currency)}</b></div>
+          <div class="stat"><span class="muted">После комиссий</span><b class="${moneyClass(totals.result_after_fees)}">${moneyText(totals.result_after_fees, currency)}</b></div>
+          <div class="stat"><span class="muted">Фандинг</span><b class="${moneyClass(totals.funding)}">${fundingUnknown ? "неизвестен" : moneyText(totals.funding, currency)}</b></div>
+          <div class="stat"><span class="muted">Итог периода</span><b class="${moneyClass(fundingUnknown ? totals.result_after_fees : outcome)}">${fundingUnknown ? moneyText(totals.result_after_fees, currency) : moneyText(outcome, currency)}</b></div>
+        `;
+      } else {
+        opsTitleEl.textContent = `Статистика операций: ${currentSymbol}`;
+        opsPeriodEl.textContent = `Период ${days} дн.: ${period.from || "н/д"} — ${period.to || "н/д"}. Снимок ${payload.updated_at_msk} МСК. По активу показаны закрытые сделки из списка Walt.`;
+        const profitCount = trades.filter((trade) => Number(trade.result_after_close_fee) > 0).length;
+        const lossCount = trades.filter((trade) => Number(trade.result_after_close_fee) < 0).length;
+        const before = trades.reduce((sum, trade) => sum + (Number(trade.result_before_fee) || 0), 0);
+        const fees = trades.reduce((sum, trade) => sum + (Number(trade.close_fee) || 0), 0);
+        const after = trades.reduce((sum, trade) => sum + (Number(trade.result_after_close_fee) || 0), 0);
+        opsTotalsEl.innerHTML = `
+          <div class="stat"><span class="muted">Закрытых сделок</span><b>${trades.length}</b></div>
+          <div class="stat"><span class="muted">В плюсе / в минусе</span><b>${profitCount} / ${lossCount}</b></div>
+          <div class="stat"><span class="muted">Результат до комиссии закрытия</span><b class="${moneyClass(before)}">${moneyText(before, currency)}</b></div>
+          <div class="stat"><span class="muted">Комиссия закрытия</span><b>${moneyText(fees, currency)}</b></div>
+          <div class="stat"><span class="muted">После комиссии закрытия</span><b class="${moneyClass(after)}">${moneyText(after, currency)}</b></div>
+        `;
+      }
+      if (!trades.length) {
+        opsTradesEl.innerHTML = '<div class="muted">Закрытых сделок в списке нет.</div>';
+        return;
+      }
+      opsTradesEl.innerHTML = trades.map((trade) => `
+        <div class="ops-trade">
+          <b>${trade.ticker || "н/д"}</b>
+          <span class="${trade.side === "short" ? "short" : "long"}">${trade.side === "short" ? "шорт" : "лонг"}</span>
+          <span class="muted">${trade.closed_by || "закрытие"} · ${trade.closed_at || ""}</span>
+          <span class="muted">${feePercentText(trade.fee_percent)}</span>
+          <b class="${moneyClass(trade.result_after_close_fee)}">${moneyText(trade.result_after_close_fee, currency)}</b>
+        </div>
+      `).join("");
+    }
+
+    function feePercentText(value) {
+      const number = Number(value);
+      if (value === null || value === undefined || value === "" || Number.isNaN(number)) return "ставка н/д";
+      return `${String(number).replace(".", ",")}%`;
+    }
+
+    function feeWhenText(value) {
+      if (!value) return "н/д";
+      const parsed = new Date(value);
+      if (Number.isNaN(parsed.getTime())) return String(value);
+      return parsed.toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) + " МСК";
+    }
+
+    function renderSettings(payload) {
+      const current = payload.fee_percent;
+      settingsCurrentEl.textContent = `Сейчас действует ${feePercentText(current)} с ${feeWhenText(payload.effective_from)}.`;
+      if (document.activeElement !== feePercentEl) {
+        feePercentEl.value = current === null || current === undefined ? "" : String(current).replace(".", ",");
+      }
+      const history = Array.isArray(payload.history) ? payload.history.slice().reverse() : [];
+      if (!history.length) {
+        feeHistoryEl.innerHTML = '<div class="muted">История ставок пуста.</div>';
+        return;
+      }
+      feeHistoryEl.innerHTML = history.map((record) => `
+        <div class="fee-history-row">
+          <b>${feePercentText(record.fee_percent)}</b>
+          <span class="muted">с ${feeWhenText(record.effective_from)}</span>
+        </div>
+      `).join("");
+    }
+
+    async function loadSettings() {
+      const response = await fetch("/api/settings");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки настроек");
+      renderSettings(payload);
+    }
+
+    async function saveSettings(event) {
+      event.preventDefault();
+      const response = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fee_percent: feePercentEl.value }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка сохранения комиссии");
+      renderSettings(payload);
+      await loadTradeStats();
+    }
+
+    async function loadTradeStats() {
+      const response = await fetch("/api/trade-stats");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки статистики");
+      tradeStats = payload;
+      if (viewMode === "all-stats") {
+        renderAllStatsHeader();
+      } else if (currentAsset) {
+        renderStats(currentAsset);
+      }
+      renderTradeStats(payload);
     }
 
     async function loadWatchlist() {
@@ -509,10 +1197,16 @@
         currentSymbol = watchItems[0].symbol;
       }
       renderWatchlist();
+      if (viewMode === "all-stats") {
+        applyMainView();
+        statusEl.textContent = `Обновлено: ${payload.checked_at_msk} МСК`;
+        return;
+      }
       if (payload.selected && payload.selected.symbol === currentSymbol) {
-        renderStats(payload.selected);
+        currentAsset = payload.selected;
         renderChecks(payload.selected);
-        drawChart(payload.selected);
+        applyMainView();
+        if (viewMode === "chart") drawChart(payload.selected);
         statusEl.textContent = `Обновлено: ${payload.selected.checked_at_msk} МСК`;
         return;
       }
@@ -520,13 +1214,33 @@
     }
 
     watchlistEl.addEventListener("click", async (event) => {
-      const button = event.target.closest("button[data-symbol]");
-      if (!button) return;
+      const chip = event.target.closest("[data-position-symbol]");
+      if (chip) {
+        openPositionCard(chip.dataset.positionSymbol);
+        return;
+      }
+      if (event.target.closest("[data-all-stats]")) {
+        showAllStats();
+        return;
+      }
+      const row = event.target.closest("[data-symbol]");
+      if (!row) return;
       try {
-        await loadAsset(button.dataset.symbol);
+        await loadAsset(row.dataset.symbol);
       } catch (error) {
         setError(error.message);
       }
+    });
+
+    statsEl.addEventListener("click", (event) => {
+      const widget = event.target.closest("#profit-widget");
+      if (!widget) return;
+      if (viewMode === "all-stats") return;
+      if (viewMode === "asset-stats") {
+        showAssetChart();
+        return;
+      }
+      showAssetStats();
     });
 
     watchlistEl.addEventListener("toggle", (event) => {
@@ -534,19 +1248,87 @@
       if (!(details instanceof HTMLDetailsElement) || !details.dataset.group) return;
       if (details.open) openWatchGroups.add(details.dataset.group);
       else openWatchGroups.delete(details.dataset.group);
+      saveWatchGroups();
+    }, true);
+
+    treeEl.addEventListener("click", (event) => {
+      const leaf = event.target.closest("[data-indicator]");
+      if (!leaf) return;
+      openIndicatorCard(leaf.dataset.indicator);
+    });
+
+    indicatorCardEl.addEventListener("click", (event) => {
+      if (event.target === indicatorCardEl) closeIndicatorCard();
+    });
+
+    document.getElementById("indicator-card-close").addEventListener("click", () => {
+      closeIndicatorCard();
+    });
+
+    positionCardEl.addEventListener("click", (event) => {
+      if (event.target === positionCardEl) closePositionCard();
+    });
+
+    document.getElementById("position-card-close").addEventListener("click", () => {
+      closePositionCard();
+    });
+
+    function openSettingsStack() {
+      settingsStackEl.hidden = false;
+    }
+
+    function closeSettingsStack() {
+      settingsStackEl.hidden = true;
+    }
+
+    document.getElementById("settings-open").addEventListener("click", () => {
+      openSettingsStack();
+    });
+
+    document.getElementById("settings-close").addEventListener("click", () => {
+      closeSettingsStack();
+    });
+
+    settingsStackEl.addEventListener("click", (event) => {
+      if (event.target === settingsStackEl) closeSettingsStack();
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (!settingsStackEl.hidden) closeSettingsStack();
+      if (!positionCardEl.hidden) closePositionCard();
+      if (!indicatorCardEl.hidden) closeIndicatorCard();
+    });
+
+    treeEl.addEventListener("toggle", (event) => {
+      const details = event.target;
+      if (!(details instanceof HTMLDetailsElement) || !details.dataset.treeGroup) return;
+      if (details.open) closedTreeGroups.delete(details.dataset.treeGroup);
+      else closedTreeGroups.add(details.dataset.treeGroup);
+      saveTreeGroups();
     }, true);
 
     document.getElementById("refresh").addEventListener("click", async () => {
       try {
         await loadWatchlist();
+        await loadTradeStats();
+        await loadSettings();
       } catch (error) {
         setError(error.message);
       }
     });
 
+    feeFormEl.addEventListener("submit", (event) => {
+      saveSettings(event).catch((error) => setError(error.message));
+    });
+
     loadWatchlist().catch((error) => setError(error.message));
+    loadTradeStats().catch((error) => setError(error.message));
+    loadSettings().catch((error) => setError(error.message));
     setInterval(() => {
       loadWatchlist().catch((error) => setError(error.message));
+      loadTradeStats().catch((error) => setError(error.message));
+      loadSettings().catch((error) => setError(error.message));
     }, 60000);
   </script>
 </body>

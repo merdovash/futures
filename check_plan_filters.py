@@ -65,13 +65,29 @@ WATCHLIST = tuple(
 GROUP_DIRECTION = "Направление актива"
 GROUP_MARKET = "Рынок"
 GROUP_RISK = "Риск хода"
+GROUP_CONTEXT = "Контекст контракта"
 GROUP_CALENDAR = "Календарь"
+CHIP_SYMBOLS = frozenset({"NVDA", "AMD", "INTC"})
+DECISION_PRIORITY = (
+    "US100",
+    "SPY",
+    "NVDA",
+    "BTC",
+    "TSLA",
+    "AMD",
+    "INTC",
+    "ANT",
+    "SPCX",
+    "GRAM",
+)
 STRATEGY_GROUP_ORDER = (
     GROUP_DIRECTION,
     GROUP_MARKET,
     GROUP_RISK,
+    GROUP_CONTEXT,
     GROUP_CALENDAR,
 )
+RANGE_EDGE_SHARE = 0.20
 
 
 @dataclass(frozen=True)
@@ -193,8 +209,21 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Сверить график актива с фильтрами недельного плана."
     )
-    parser.add_argument("symbol", help="Тикер, например NVDA, BTC, US100, GRAM")
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "symbol",
+        nargs="?",
+        default="",
+        help="Тикер, например NVDA, BTC, US100, GRAM",
+    )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Сводка по всем инструментам и решение, что план разрешает открыть",
+    )
+    args = parser.parse_args(argv)
+    if not bool(args.summary) and str(args.symbol) == "":
+        parser.error("Нужен тикер или флаг --summary.")
+    return args
 
 
 _api_call_count = 0
@@ -697,12 +726,49 @@ def yes_no(value: bool) -> str:
     return "да" if value else "нет"
 
 
+def three_candle_votes(last_three_dirs: str) -> tuple[bool, bool]:
+    if len(last_three_dirs) < 3:
+        return False, False
+    bull_count = last_three_dirs.count("+")
+    bear_count = last_three_dirs.count("-")
+    last_dir = last_three_dirs[-1]
+    long_ok = bull_count >= 2 and last_dir == "+"
+    short_ok = bear_count >= 2 and last_dir == "-"
+    return long_ok, short_ok
+
+
+def range_position(snapshot: TrendSnapshot) -> float:
+    span = snapshot.high_24h - snapshot.low_24h
+    if span <= 0:
+        return 0.5
+    return (snapshot.last_price - snapshot.low_24h) / span
+
+
+def funding_votes(funding: FundingInfo | None) -> tuple[bool, bool, str]:
+    if funding is None:
+        return True, True, "фандинг: данных нет, фильтр не запрещает вход"
+    rate = funding.rate_pct
+    direction = funding.direction
+    longs_pay = direction == "long" or (direction == "" and rate > 0)
+    shorts_pay = direction == "short" or (direction == "" and rate < 0)
+    expensive = abs(rate) > USUAL_FUNDING_PCT
+    long_ok = not (expensive and longs_pay)
+    short_ok = not (expensive and shorts_pay)
+    detail = (
+        f"ставка {rate:.4f}%, направление {direction or 'н/д'}, "
+        f"обычный ориентир {USUAL_FUNDING_PCT:.4f}%"
+    )
+    return long_ok, short_ok, detail
+
+
 def evaluate_checks(
     snapshot: TrendSnapshot,
     us100: TrendSnapshot,
     spy: TrendSnapshot,
     btc: TrendSnapshot,
     calendar: CalendarBlock,
+    market: MarketInfo,
+    funding: FundingInfo | None,
 ) -> list[CheckRow]:
     symbol = snapshot.symbol
     closed_dir = candle_direction(snapshot.closed_candle)
@@ -733,6 +799,17 @@ def evaluate_checks(
                 f"цена {snapshot.last_price:.6g}, SMA6 {snapshot.sma_fast:.6g}, "
                 f"SMA18 {snapshot.sma_slow:.6g}"
             ),
+        )
+    )
+
+    long_three, short_three = three_candle_votes(snapshot.last_three_dirs)
+    rows.append(
+        CheckRow(
+            name="Три 4ч свечи",
+            group=GROUP_DIRECTION,
+            long_ok=long_three,
+            short_ok=short_three,
+            detail=f"последние закрытые свечи: {snapshot.last_three_dirs}",
         )
     )
 
@@ -796,6 +873,47 @@ def evaluate_checks(
             detail=(
                 f"диапазон 24ч {snapshot.range_24h_pct:.2f}%, "
                 f"два стопа = {max_range:.1f}%"
+            ),
+        )
+    )
+
+    position = range_position(snapshot)
+    long_edge = position <= 1.0 - RANGE_EDGE_SHARE
+    short_edge = position >= RANGE_EDGE_SHARE
+    rows.append(
+        CheckRow(
+            name="Край диапазона",
+            group=GROUP_RISK,
+            long_ok=long_edge,
+            short_ok=short_edge,
+            detail=(
+                f"цена в диапазоне 24ч: {position * 100:.0f}% от минимума "
+                f"{snapshot.low_24h:.6g} к максимуму {snapshot.high_24h:.6g}"
+            ),
+        )
+    )
+
+    long_funding, short_funding, funding_detail = funding_votes(funding)
+    rows.append(
+        CheckRow(
+            name="Фандинг",
+            group=GROUP_CONTEXT,
+            long_ok=long_funding,
+            short_ok=short_funding,
+            detail=funding_detail,
+        )
+    )
+
+    volume_ok = market.daily_quote_volume >= GRAM_THIN_VOLUME_USD
+    rows.append(
+        CheckRow(
+            name="Объём контракта",
+            group=GROUP_CONTEXT,
+            long_ok=volume_ok,
+            short_ok=volume_ok,
+            detail=(
+                f"суточный оборот {market.daily_quote_volume:.0f} USD, "
+                f"порог тонкого рынка {GRAM_THIN_VOLUME_USD:.0f} USD"
             ),
         )
     )
@@ -880,6 +998,8 @@ def analyze_symbol(
         snapshot_cache["SPY"],
         snapshot_cache["BTC"],
         calendar,
+        market,
+        funding,
     )
     return AssetAnalysis(
         symbol=symbol,
@@ -980,6 +1100,222 @@ def count_votes(rows: list[CheckRow], side: str) -> tuple[int, int]:
     return votes_for, votes_against
 
 
+@dataclass(frozen=True)
+class OpenCandidate:
+    symbol: str
+    side: str
+    leverage: int
+    take_profit_pct: float
+    stop_pct: float
+    risk_source: str
+    votes_for: int
+    votes_against: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class OpenDecision:
+    action: str
+    candidates: list[OpenCandidate]
+    deferred: list[OpenCandidate]
+    reason: str
+
+
+def analyze_watchlist(now_utc: datetime) -> list[AssetAnalysis]:
+    markets = load_markets()
+    candle_cache: dict[int, list[Candle]] = {}
+    snapshot_cache: dict[str, TrendSnapshot] = {}
+    analyses: list[AssetAnalysis] = []
+    for symbol in WATCHLIST:
+        analyses.append(
+            analyze_symbol(symbol, markets, candle_cache, snapshot_cache, now_utc)
+        )
+    return analyses
+
+
+def decision_rank(symbol: str) -> int:
+    if symbol in DECISION_PRIORITY:
+        return DECISION_PRIORITY.index(symbol)
+    return len(DECISION_PRIORITY) + WATCHLIST.index(symbol)
+
+
+def same_direction_conflict(left: OpenCandidate, right: OpenCandidate) -> bool:
+    if left.side != right.side:
+        return False
+    left_chip = left.symbol in CHIP_SYMBOLS
+    right_chip = right.symbol in CHIP_SYMBOLS
+    if left_chip and right_chip:
+        return True
+    crypto_pair = frozenset({left.symbol, right.symbol})
+    if crypto_pair == frozenset({"BTC", "GRAM"}):
+        return True
+    left_index = left.symbol in INDEX_SYMBOLS
+    right_index = right.symbol in INDEX_SYMBOLS
+    if left_index and right_index:
+        return True
+    left_stock = left.symbol in STOCK_SYMBOLS
+    right_stock = right.symbol in STOCK_SYMBOLS
+    return (left_index and right_stock) or (right_index and left_stock)
+
+
+def side_candidates(analysis: AssetAnalysis) -> list[OpenCandidate]:
+    candidates: list[OpenCandidate] = []
+    if analysis.long_ready and analysis.short_ready:
+        return candidates
+    if analysis.long_ready:
+        candidates.append(
+            OpenCandidate(
+                symbol=analysis.symbol,
+                side="long",
+                leverage=analysis.leverage,
+                take_profit_pct=analysis.take_profit_pct,
+                stop_pct=analysis.stop_pct,
+                risk_source=analysis.risk_source,
+                votes_for=analysis.long_for,
+                votes_against=analysis.long_against,
+                reason="все индикаторы за лонг",
+            )
+        )
+    if analysis.short_ready:
+        candidates.append(
+            OpenCandidate(
+                symbol=analysis.symbol,
+                side="short",
+                leverage=analysis.leverage,
+                take_profit_pct=analysis.take_profit_pct,
+                stop_pct=analysis.stop_pct,
+                risk_source=analysis.risk_source,
+                votes_for=analysis.short_for,
+                votes_against=analysis.short_against,
+                reason="все индикаторы за шорт",
+            )
+        )
+    return candidates
+
+
+def choose_open(analyses: list[AssetAnalysis]) -> OpenDecision:
+    ready: list[OpenCandidate] = []
+    for analysis in analyses:
+        ready.extend(side_candidates(analysis))
+    ready.sort(key=lambda candidate: decision_rank(candidate.symbol))
+    if not ready:
+        return OpenDecision(
+            action="skip",
+            candidates=[],
+            deferred=[],
+            reason="Ни один инструмент не собрал все индикаторы в одну сторону. Сейчас ничего не открывать.",
+        )
+    chosen: list[OpenCandidate] = []
+    deferred: list[OpenCandidate] = []
+    for candidate in ready:
+        blocked = False
+        for selected in chosen:
+            if same_direction_conflict(selected, candidate):
+                deferred.append(
+                    OpenCandidate(
+                        symbol=candidate.symbol,
+                        side=candidate.side,
+                        leverage=candidate.leverage,
+                        take_profit_pct=candidate.take_profit_pct,
+                        stop_pct=candidate.stop_pct,
+                        risk_source=candidate.risk_source,
+                        votes_for=candidate.votes_for,
+                        votes_against=candidate.votes_against,
+                        reason=f"близкая ставка к {selected.symbol} {selected.side}",
+                    )
+                )
+                blocked = True
+                break
+        if blocked:
+            continue
+        if len(chosen) >= 4:
+            deferred.append(
+                OpenCandidate(
+                    symbol=candidate.symbol,
+                    side=candidate.side,
+                    leverage=candidate.leverage,
+                    take_profit_pct=candidate.take_profit_pct,
+                    stop_pct=candidate.stop_pct,
+                    risk_source=candidate.risk_source,
+                    votes_for=candidate.votes_for,
+                    votes_against=candidate.votes_against,
+                    reason="лимит плана: не больше 4 позиций",
+                )
+            )
+            continue
+        chosen.append(candidate)
+    names = ", ".join(f"{item.symbol} {item.side}" for item in chosen)
+    return OpenDecision(
+        action="open",
+        candidates=chosen,
+        deferred=deferred,
+        reason=(
+            f"План разрешает открыть: {names}. "
+            "Скрипт не видит уже открытые позиции Walt и сам сделку не открывает."
+        ),
+    )
+
+
+def indicator_payload(row: CheckRow) -> dict[str, object]:
+    return {
+        "name": row.name,
+        "group": row.group,
+        "long_ok": row.long_ok,
+        "short_ok": row.short_ok,
+        "detail": row.detail,
+    }
+
+
+def candidate_payload(candidate: OpenCandidate) -> dict[str, object]:
+    return {
+        "symbol": candidate.symbol,
+        "side": candidate.side,
+        "leverage": candidate.leverage,
+        "take_profit_pct": candidate.take_profit_pct,
+        "stop_pct": candidate.stop_pct,
+        "risk_source": candidate.risk_source,
+        "votes_for": candidate.votes_for,
+        "votes_against": candidate.votes_against,
+        "reason": candidate.reason,
+    }
+
+
+def instrument_payload(analysis: AssetAnalysis) -> dict[str, object]:
+    return {
+        "symbol": analysis.symbol,
+        "group": watch_group_name(analysis.symbol),
+        "last_price": analysis.last_price,
+        "change_24h_pct": analysis.change_24h_pct,
+        "long_ready": analysis.long_ready,
+        "short_ready": analysis.short_ready,
+        "long_for": analysis.long_for,
+        "long_against": analysis.long_against,
+        "short_for": analysis.short_for,
+        "short_against": analysis.short_against,
+        "strategy_count": analysis.strategy_count,
+        "leverage": analysis.leverage,
+        "take_profit_pct": analysis.take_profit_pct,
+        "stop_pct": analysis.stop_pct,
+        "risk_source": analysis.risk_source,
+        "indicators": [indicator_payload(row) for row in analysis.checks],
+    }
+
+
+def summary_payload(now_utc: datetime) -> dict[str, object]:
+    analyses = analyze_watchlist(now_utc)
+    decision = choose_open(analyses)
+    return {
+        "checked_at_msk": moscow_now(now_utc).strftime("%Y-%m-%d %H:%M"),
+        "decision": {
+            "action": decision.action,
+            "reason": decision.reason,
+            "open": [candidate_payload(item) for item in decision.candidates],
+            "deferred": [candidate_payload(item) for item in decision.deferred],
+        },
+        "instruments": [instrument_payload(analysis) for analysis in analyses],
+    }
+
+
 def print_report(
     snapshot: TrendSnapshot,
     rows: list[CheckRow],
@@ -1020,8 +1356,15 @@ def print_report(
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
-    symbol = str(args.symbol).upper()
     now_utc = datetime.now(tz=timezone.utc)
+    if bool(args.summary):
+        try:
+            print(json.dumps(summary_payload(now_utc), ensure_ascii=False, indent=2))
+        except RuntimeError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        return 0
+    symbol = str(args.symbol).upper()
     try:
         markets = load_markets()
         market = find_market(markets, symbol)
@@ -1034,7 +1377,7 @@ def main(argv: list[str]) -> int:
         btc = build_snapshot("BTC", load_mark_candles(btc_market.market_id), now_utc)
         funding = load_funding(market.market_id)
         calendar = calendar_block(symbol, now_utc)
-        rows = evaluate_checks(snapshot, us100, spy, btc, calendar)
+        rows = evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding)
         notes = extra_notes(symbol, market, funding)
         print_report(snapshot, rows, notes, now_utc)
     except RuntimeError as error:

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -22,6 +22,7 @@ from check_plan_filters import (
     TrendSnapshot,
     analyze_symbol,
     load_markets,
+    summary_payload,
     watch_group_name,
 )
 
@@ -30,6 +31,14 @@ HOST = "127.0.0.1"
 PORT = 8765
 ROOT = Path(__file__).resolve().parent
 DASHBOARD_FILE = ROOT / "dashboard.html"
+POSITIONS_FILE = ROOT / "cache" / "agent_positions.json"
+TRADE_STATS_FILE = ROOT / "cache" / "agent_trade_stats.json"
+FEE_FILE = ROOT / "platform_fee.json"
+POSITION_SIDES = frozenset({"long", "short"})
+MSK = timezone(timedelta(hours=3))
+DEFAULT_FEE_PERCENT = 0.07
+DEFAULT_FEE_FROM = "2026-09-29T00:00:00+03:00"
+MAX_FEE_PERCENT = 5.0
 
 
 def chart_point_payload(point: ChartPoint) -> dict[str, object]:
@@ -102,6 +111,403 @@ def analysis_payload(analysis: AssetAnalysis) -> dict[str, object]:
     }
 
 
+def as_text(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, (int, float)):
+        return str(value)
+    return ""
+
+
+def as_optional_number(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value != "":
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
+def position_from_payload(item: object) -> dict[str, object] | None:
+    if not isinstance(item, dict):
+        return None
+    symbol_raw = item.get("symbol")
+    side_raw = item.get("side")
+    if not isinstance(symbol_raw, str) or symbol_raw == "":
+        return None
+    if not isinstance(side_raw, str) or side_raw not in POSITION_SIDES:
+        return None
+    contract_id = item.get("contract_id")
+    if isinstance(contract_id, bool) or not isinstance(contract_id, int):
+        return None
+    auto_close = item.get("auto_close")
+    auto_close_payload: object
+    if auto_close is None or isinstance(auto_close, dict):
+        auto_close_payload = auto_close
+    else:
+        auto_close_payload = None
+    return {
+        "symbol": symbol_raw.upper(),
+        "contract_id": contract_id,
+        "side": side_raw,
+        "status": as_text(item.get("status")) or "open",
+        "leverage": as_optional_number(item.get("leverage")),
+        "value_base": as_text(item.get("value_base")),
+        "margin_quote": as_text(item.get("margin_quote")),
+        "avg_entry_price": as_text(item.get("avg_entry_price")),
+        "liquidation_price": as_text(item.get("liquidation_price")),
+        "funding_paid_quote": as_text(item.get("funding_paid_quote")),
+        "auto_close": auto_close_payload,
+    }
+
+
+def load_agent_positions() -> dict[str, object]:
+    if not POSITIONS_FILE.exists():
+        return {"updated_at_msk": "", "positions": []}
+    try:
+        payload = json.loads(POSITIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"updated_at_msk": "", "positions": []}
+    if not isinstance(payload, dict):
+        return {"updated_at_msk": "", "positions": []}
+    raw_positions = payload.get("positions")
+    positions: list[dict[str, object]] = []
+    if isinstance(raw_positions, list):
+        for item in raw_positions:
+            position = position_from_payload(item)
+            if position is not None:
+                positions.append(position)
+    updated = payload.get("updated_at_msk")
+    updated_text = updated if isinstance(updated, str) else ""
+    return {"updated_at_msk": updated_text, "positions": positions}
+
+
+def positions_by_symbol() -> dict[str, dict[str, object]]:
+    snapshot = load_agent_positions()
+    raw_positions = snapshot.get("positions")
+    mapped: dict[str, dict[str, object]] = {}
+    if not isinstance(raw_positions, list):
+        return mapped
+    for item in raw_positions:
+        if isinstance(item, dict):
+            symbol = item.get("symbol")
+            if isinstance(symbol, str) and symbol not in mapped:
+                mapped[symbol] = item
+    return mapped
+
+
+def save_agent_positions(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Нужен объект с полем positions.")
+    raw_positions = payload.get("positions")
+    if not isinstance(raw_positions, list):
+        raise RuntimeError("Поле positions должно быть списком.")
+    positions: list[dict[str, object]] = []
+    for item in raw_positions:
+        position = position_from_payload(item)
+        if position is None:
+            raise RuntimeError("В списке есть позиция без symbol, side или contract_id.")
+        positions.append(position)
+    snapshot = {
+        "updated_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
+        "positions": positions,
+    }
+    POSITIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = POSITIONS_FILE.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(POSITIONS_FILE)
+    return snapshot
+
+
+def position_with_pnl(position: dict[str, object], last_price: float) -> dict[str, object]:
+    enriched = dict(position)
+    entry = as_optional_number(position.get("avg_entry_price"))
+    size = as_optional_number(position.get("value_base"))
+    side = position.get("side")
+    enriched["mark_price"] = last_price
+    if entry is None or size is None or not isinstance(side, str):
+        enriched["pnl_quote"] = None
+        enriched["pnl_margin_pct"] = None
+        return enriched
+    if side == "long":
+        pnl = (last_price - entry) * size
+    else:
+        pnl = (entry - last_price) * size
+    margin = as_optional_number(position.get("margin_quote"))
+    enriched["pnl_quote"] = pnl
+    if margin is None or margin == 0.0:
+        enriched["pnl_margin_pct"] = None
+    else:
+        enriched["pnl_margin_pct"] = pnl / margin * 100.0
+    return enriched
+
+
+def empty_trade_stats() -> dict[str, object]:
+    return {
+        "updated_at_msk": "",
+        "period": {},
+        "currency": "USDT",
+        "totals": {},
+        "trades": [],
+    }
+
+
+def trade_from_payload(item: object) -> dict[str, object] | None:
+    if not isinstance(item, dict):
+        return None
+    ticker = as_text(item.get("ticker"))
+    side = as_text(item.get("side"))
+    if ticker == "":
+        return None
+    return {
+        "ticker": ticker.upper(),
+        "side": side,
+        "closed_by": as_text(item.get("closed_by")),
+        "closed_at": as_text(item.get("closed_at")),
+        "result_before_fee": as_text(item.get("result_before_fee")),
+        "close_fee": as_text(item.get("close_fee")),
+        "result_after_close_fee": as_text(item.get("result_after_close_fee")),
+    }
+
+
+def load_trade_stats() -> dict[str, object]:
+    if not TRADE_STATS_FILE.exists():
+        return empty_trade_stats()
+    try:
+        payload = json.loads(TRADE_STATS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return empty_trade_stats()
+    if not isinstance(payload, dict):
+        return empty_trade_stats()
+    period = payload.get("period")
+    totals = payload.get("totals")
+    raw_trades = payload.get("trades")
+    trades: list[dict[str, object]] = []
+    if isinstance(raw_trades, list):
+        for item in raw_trades:
+            trade = trade_from_payload(item)
+            if trade is not None:
+                trades.append(trade)
+    updated = payload.get("updated_at_msk")
+    currency = payload.get("currency")
+    return {
+        "updated_at_msk": updated if isinstance(updated, str) else "",
+        "period": period if isinstance(period, dict) else {},
+        "currency": currency if isinstance(currency, str) and currency != "" else "USDT",
+        "totals": totals if isinstance(totals, dict) else {},
+        "trades": trades,
+    }
+
+
+def parse_when(value: str) -> datetime | None:
+    text = value.strip()
+    if text == "":
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            parsed = datetime.strptime(value.strip(), "%Y-%m-%d %H:%M")
+        except ValueError:
+            try:
+                parsed = datetime.strptime(value.strip(), "%Y-%m-%d")
+            except ValueError:
+                return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=MSK)
+    return parsed
+
+
+def default_fee_history() -> list[dict[str, object]]:
+    return [
+        {
+            "fee_percent": DEFAULT_FEE_PERCENT,
+            "effective_from": DEFAULT_FEE_FROM,
+            "saved_at_msk": "2026-09-29 00:00",
+        }
+    ]
+
+
+def fee_record_from_payload(item: object) -> dict[str, object] | None:
+    if not isinstance(item, dict):
+        return None
+    fee = as_optional_number(item.get("fee_percent"))
+    effective_from = as_text(item.get("effective_from"))
+    if fee is None or fee <= 0.0 or effective_from == "":
+        return None
+    if parse_when(effective_from) is None:
+        return None
+    return {
+        "fee_percent": fee,
+        "effective_from": effective_from,
+        "saved_at_msk": as_text(item.get("saved_at_msk")),
+    }
+
+
+def sorted_fee_history(history: list[dict[str, object]]) -> list[dict[str, object]]:
+    def sort_key(record: dict[str, object]) -> datetime:
+        parsed = parse_when(as_text(record.get("effective_from")))
+        if parsed is None:
+            return datetime.min.replace(tzinfo=timezone.utc)
+        return parsed
+
+    return sorted(history, key=sort_key)
+
+
+def fee_settings_payload(history: list[dict[str, object]]) -> dict[str, object]:
+    ordered = sorted_fee_history(history)
+    current = ordered[-1]
+    return {
+        "fee_percent": current.get("fee_percent"),
+        "effective_from": current.get("effective_from"),
+        "history": ordered,
+    }
+
+
+def load_fee_settings() -> dict[str, object]:
+    history = default_fee_history()
+    if FEE_FILE.exists():
+        try:
+            payload = json.loads(FEE_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            payload = None
+        if isinstance(payload, dict):
+            raw_history = payload.get("history")
+            loaded: list[dict[str, object]] = []
+            if isinstance(raw_history, list):
+                for item in raw_history:
+                    record = fee_record_from_payload(item)
+                    if record is not None:
+                        loaded.append(record)
+            if loaded:
+                history = loaded
+    snapshot = fee_settings_payload(history)
+    if not FEE_FILE.exists():
+        save_fee_file(snapshot)
+    return snapshot
+
+
+def save_fee_file(snapshot: dict[str, object]) -> None:
+    tmp_path = FEE_FILE.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(FEE_FILE)
+
+
+def fee_at(when: datetime, history: list[dict[str, object]]) -> float | None:
+    chosen: float | None = None
+    chosen_from: datetime | None = None
+    for record in history:
+        fee = as_optional_number(record.get("fee_percent"))
+        start = parse_when(as_text(record.get("effective_from")))
+        if fee is None or start is None:
+            continue
+        if start <= when and (chosen_from is None or start >= chosen_from):
+            chosen = fee
+            chosen_from = start
+    return chosen
+
+
+def save_fee_percent(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Нужен объект с полем fee_percent.")
+    raw_fee = payload.get("fee_percent")
+    if isinstance(raw_fee, str):
+        raw_fee = raw_fee.replace(",", ".")
+    fee = as_optional_number(raw_fee)
+    if fee is None:
+        raise RuntimeError("Укажите комиссию в процентах за одну сторону.")
+    if fee <= 0.0 or fee > MAX_FEE_PERCENT:
+        raise RuntimeError("Комиссия должна быть больше 0 и не больше 5%.")
+    current = load_fee_settings()
+    current_fee = as_optional_number(current.get("fee_percent"))
+    history_raw = current.get("history")
+    history: list[dict[str, object]] = []
+    if isinstance(history_raw, list):
+        for item in history_raw:
+            record = fee_record_from_payload(item)
+            if record is not None:
+                history.append(record)
+    if current_fee is not None and abs(current_fee - fee) < 1e-12:
+        return fee_settings_payload(history)
+    now = datetime.now(tz=timezone.utc).astimezone(MSK)
+    history.append(
+        {
+            "fee_percent": fee,
+            "effective_from": now.isoformat(timespec="seconds"),
+            "saved_at_msk": now.strftime("%Y-%m-%d %H:%M"),
+        }
+    )
+    snapshot = fee_settings_payload(history)
+    save_fee_file(snapshot)
+    return snapshot
+
+
+def trade_stats_payload() -> dict[str, object]:
+    snapshot = load_trade_stats()
+    settings = load_fee_settings()
+    history_raw = settings.get("history")
+    history: list[dict[str, object]] = []
+    if isinstance(history_raw, list):
+        for item in history_raw:
+            record = fee_record_from_payload(item)
+            if record is not None:
+                history.append(record)
+    raw_trades = snapshot.get("trades")
+    trades: list[dict[str, object]] = []
+    if isinstance(raw_trades, list):
+        for item in raw_trades:
+            if not isinstance(item, dict):
+                continue
+            trade = dict(item)
+            when = parse_when(as_text(trade.get("closed_at")))
+            trade["fee_percent"] = fee_at(when, history) if when is not None else None
+            trades.append(trade)
+    snapshot["trades"] = trades
+    snapshot["current_fee_percent"] = settings.get("fee_percent")
+    return snapshot
+
+
+def save_trade_stats(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Нужен объект статистики операций.")
+    totals = payload.get("totals")
+    if not isinstance(totals, dict):
+        raise RuntimeError("В статистике нет totals из perps_trade_results.")
+    raw_trades = payload.get("trades")
+    if raw_trades is None:
+        raw_trades = []
+    if not isinstance(raw_trades, list):
+        raise RuntimeError("Поле trades должно быть списком.")
+    trades: list[dict[str, object]] = []
+    for item in raw_trades:
+        trade = trade_from_payload(item)
+        if trade is None:
+            raise RuntimeError("В списке сделок есть запись без ticker.")
+        trades.append(trade)
+    period = payload.get("period")
+    currency = payload.get("currency")
+    snapshot = {
+        "updated_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
+        "period": period if isinstance(period, dict) else {},
+        "currency": currency if isinstance(currency, str) and currency != "" else "USDT",
+        "totals": totals,
+        "trades": trades,
+    }
+    TRADE_STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = TRADE_STATS_FILE.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(TRADE_STATS_FILE)
+    return snapshot
+
+
 def watchlist_payload() -> dict[str, object]:
     now_utc = datetime.now(tz=timezone.utc)
     markets = load_markets()
@@ -109,6 +515,8 @@ def watchlist_payload() -> dict[str, object]:
     snapshot_cache: dict[str, TrendSnapshot] = {}
     items: list[dict[str, object]] = []
     selected: dict[str, object] | None = None
+    open_positions = positions_by_symbol()
+    positions_snapshot = load_agent_positions()
     for symbol in WATCHLIST:
         analysis = analyze_symbol(
             symbol,
@@ -131,6 +539,11 @@ def watchlist_payload() -> dict[str, object]:
                 "short_for": analysis.short_for,
                 "short_against": analysis.short_against,
                 "strategy_count": analysis.strategy_count,
+                "position": (
+                    position_with_pnl(open_positions[analysis.symbol], analysis.last_price)
+                    if analysis.symbol in open_positions
+                    else None
+                ),
             }
         )
         if selected is None:
@@ -139,6 +552,7 @@ def watchlist_payload() -> dict[str, object]:
         "checked_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
         "items": items,
         "selected": selected,
+        "positions_updated_at_msk": positions_snapshot.get("updated_at_msk"),
     }
 
 
@@ -178,6 +592,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/watchlist":
                 self.send_json(200, watchlist_payload())
                 return
+            if parsed.path == "/api/summary":
+                payload = summary_payload(datetime.now(tz=timezone.utc))
+                payload["positions"] = load_agent_positions()
+                self.send_json(200, payload)
+                return
+            if parsed.path == "/api/positions":
+                self.send_json(200, load_agent_positions())
+                return
+            if parsed.path == "/api/trade-stats":
+                self.send_json(200, trade_stats_payload())
+                return
+            if parsed.path == "/api/settings":
+                self.send_json(200, load_fee_settings())
+                return
             if parsed.path == "/api/asset":
                 query = parse_qs(parsed.query)
                 symbols = query.get("symbol", [])
@@ -190,6 +618,34 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(502, {"error": str(error)})
             return
         self.send_json(404, {"error": "Страница не найдена."})
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path not in {"/api/positions", "/api/trade-stats", "/api/settings"}:
+            self.send_json(404, {"error": "Страница не найдена."})
+            return
+        length_raw = self.headers.get("Content-Length", "0")
+        try:
+            length = int(length_raw)
+        except ValueError:
+            self.send_json(400, {"error": "Некорректный Content-Length."})
+            return
+        raw_body = self.rfile.read(length)
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+            if parsed.path == "/api/positions":
+                snapshot = save_agent_positions(payload)
+            elif parsed.path == "/api/settings":
+                snapshot = save_fee_percent(payload)
+            else:
+                snapshot = save_trade_stats(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json(400, {"error": "Тело запроса должно быть JSON."})
+            return
+        except RuntimeError as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        self.send_json(200, snapshot)
 
 
 def main() -> int:
