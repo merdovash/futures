@@ -45,13 +45,15 @@
     }
     .layout {
       display: grid;
-      grid-template-columns: 240px 1fr 340px;
+      grid-template-columns: 300px 1fr 400px;
       min-height: calc(100vh - 74px);
     }
     .panel {
       background: var(--panel);
       border-right: 1px solid var(--line);
       padding: 12px;
+      overflow-y: auto;
+      max-height: calc(100vh - 74px);
     }
     .panel:last-child { border-right: 0; border-left: 1px solid var(--line); }
     .watch-item {
@@ -63,6 +65,48 @@
       text-align: left;
     }
     .watch-item.active { outline: 1px solid var(--blue); }
+    .watch-group {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px;
+      margin-bottom: 8px;
+      background: #141a24;
+    }
+    .watch-group summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .watch-group summary::-webkit-details-marker { display: none; }
+    .watch-group-title { font-weight: 600; }
+    .ready-dots { display: flex; gap: 6px; align-items: center; }
+    .ready-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .ready-dot.long {
+      background: var(--green);
+      box-shadow: 0 0 8px 3px rgba(61, 190, 122, 0.95);
+      animation: glow-green 1.2s ease-in-out infinite;
+    }
+    .ready-dot.short {
+      background: var(--red);
+      box-shadow: 0 0 8px 3px rgba(226, 91, 91, 0.95);
+      animation: glow-red 1.2s ease-in-out infinite;
+    }
+    @keyframes glow-green {
+      0%, 100% { box-shadow: 0 0 4px 1px rgba(61, 190, 122, 0.7); }
+      50% { box-shadow: 0 0 12px 5px rgba(61, 190, 122, 1); }
+    }
+    @keyframes glow-red {
+      0%, 100% { box-shadow: 0 0 4px 1px rgba(226, 91, 91, 0.7); }
+      50% { box-shadow: 0 0 12px 5px rgba(226, 91, 91, 1); }
+    }
     .price { font-variant-numeric: tabular-nums; }
     .up { color: var(--green); }
     .down { color: var(--red); }
@@ -87,8 +131,43 @@
       padding: 10px;
     }
     .stat b { display: block; margin-top: 4px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { border-bottom: 1px solid var(--line); padding: 8px 4px; vertical-align: top; }
+    .tree { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .tree-group {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: #141a24;
+    }
+    .tree-group.long {
+      border-color: rgba(61, 190, 122, 0.7);
+      background: rgba(61, 190, 122, 0.08);
+    }
+    .tree-group.short {
+      border-color: rgba(226, 91, 91, 0.7);
+      background: rgba(226, 91, 91, 0.08);
+    }
+    .tree-group.both {
+      border-color: rgba(106, 167, 255, 0.7);
+      background: rgba(106, 167, 255, 0.08);
+    }
+    .tree-group.mixed {
+      border-color: rgba(215, 164, 65, 0.7);
+      background: rgba(215, 164, 65, 0.08);
+    }
+    .mid { color: var(--amber); }
+    .tree-group summary {
+      cursor: pointer;
+      list-style: none;
+    }
+    .tree-group summary::-webkit-details-marker { display: none; }
+    .tree-title { font-weight: 600; }
+    .tree-votes { margin-top: 4px; font-size: 12px; }
+    .tree-leaf {
+      margin: 8px 0 0 8px;
+      padding: 8px 0 0 12px;
+      border-left: 1px solid var(--line);
+    }
+    .tree-leaf-name { font-size: 13px; }
     .ok { color: var(--green); }
     .no { color: var(--red); }
     .badge {
@@ -99,6 +178,8 @@
     }
     .badge.ok { background: rgba(61, 190, 122, 0.15); }
     .badge.no { background: rgba(226, 91, 91, 0.15); }
+    .votes { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+    .vote-line { font-size: 12px; white-space: nowrap; }
     .legend { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--muted); }
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
     .error { color: var(--red); padding: 16px; }
@@ -135,19 +216,14 @@
     <aside class="panel">
       <h2 id="asset-title">Фильтры</h2>
       <div class="muted" id="decision"></div>
-      <table>
-        <thead>
-          <tr><th>Индикатор</th><th>Лонг</th><th>Шорт</th></tr>
-        </thead>
-        <tbody id="checks"></tbody>
-      </table>
+      <div class="tree" id="tree"></div>
       <div class="muted" id="notes" style="margin-top:12px"></div>
     </aside>
   </div>
   <script>
     const watchlistEl = document.getElementById("watchlist");
     const statsEl = document.getElementById("stats");
-    const checksEl = document.getElementById("checks");
+    const treeEl = document.getElementById("tree");
     const notesEl = document.getElementById("notes");
     const statusEl = document.getElementById("status");
     const errorEl = document.getElementById("error");
@@ -157,6 +233,8 @@
     const ctx = canvas.getContext("2d");
     let currentSymbol = "NVDA";
     let watchItems = [];
+    const openWatchGroups = new Set();
+    let watchGroupsReady = false;
 
     function fmt(value, digits) {
       if (value === null || value === undefined) return "—";
@@ -175,16 +253,105 @@
       errorEl.textContent = message || "";
     }
 
+    function voteText(side, votesFor, votesAgainst, total) {
+      return `${side}: за ${votesFor}, против ${votesAgainst} из ${total}`;
+    }
+
+    function votePair(item) {
+      const total = item.strategy_count || 1;
+      return `${voteText("Лонг", item.long_for, item.long_against, total)}. ${voteText("Шорт", item.short_for, item.short_against, total)}`;
+    }
+
+    function sideClass(votesFor, votesAgainst) {
+      if (votesAgainst === 0 && votesFor > 0) return "ok";
+      if (votesFor === 0 && votesAgainst > 0) return "no";
+      return "mid";
+    }
+
+    function groupClass(group) {
+      const longReady = group.long_against === 0 && group.long_for > 0;
+      const shortReady = group.short_against === 0 && group.short_for > 0;
+      if (longReady && shortReady) return "both";
+      if (longReady) return "long";
+      if (shortReady) return "short";
+      return "mixed";
+    }
+
+    function groupVoteHtml(group) {
+      const total = group.strategy_count || 1;
+      const longCls = sideClass(group.long_for, group.long_against);
+      const shortCls = sideClass(group.short_for, group.short_against);
+      return `<span class="${longCls}">${voteText("Лонг", group.long_for, group.long_against, total)}</span>. <span class="${shortCls}">${voteText("Шорт", group.short_for, group.short_against, total)}</span>`;
+    }
+
+    function renderLeaf(row) {
+      return `<div class="tree-leaf">
+        <div class="tree-leaf-name">${row.name}</div>
+        <div class="tree-votes">
+          <span class="${row.long_ok ? "ok" : "no"}">Лонг: за ${row.long_for}, против ${row.long_against}</span>
+          ·
+          <span class="${row.short_ok ? "ok" : "no"}">Шорт: за ${row.short_for}, против ${row.short_against}</span>
+        </div>
+        <div class="muted">${row.detail}</div>
+      </div>`;
+    }
+
+    function watchItemHtml(item) {
+      const active = item.symbol === currentSymbol ? "active" : "";
+      const total = item.strategy_count || 0;
+      return `<button class="watch-item ${active}" data-symbol="${item.symbol}" type="button">
+        <span><b>${item.symbol}</b><br><span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}</span>
+        <span class="votes">
+          <span class="vote-line ${item.long_ready ? "ok" : ""}">Л за ${item.long_for} / против ${item.long_against}</span>
+          <span class="vote-line ${item.short_ready ? "ok" : ""}">Ш за ${item.short_for} / против ${item.short_against}</span>
+          <span class="muted">из ${total}</span>
+        </span>
+      </button>`;
+    }
+
+    function groupReadyDots(items) {
+      const hasLong = items.some((item) => item.long_ready);
+      const hasShort = items.some((item) => item.short_ready);
+      const dots = [];
+      if (hasLong) dots.push('<i class="ready-dot long" title="В группе есть лонг по плану"></i>');
+      if (hasShort) dots.push('<i class="ready-dot short" title="В группе есть шорт по плану"></i>');
+      return dots.join("");
+    }
+
+    function groupedWatchItems() {
+      const groups = [];
+      watchItems.forEach((item) => {
+        const name = item.group || "Прочее";
+        const last = groups[groups.length - 1];
+        if (!last || last.name !== name) {
+          groups.push({ name, items: [item] });
+        } else {
+          last.items.push(item);
+        }
+      });
+      return groups;
+    }
+
     function renderWatchlist() {
-      watchlistEl.innerHTML = watchItems.map((item) => {
-        const active = item.symbol === currentSymbol ? "active" : "";
-        const longBadge = item.long_ready ? '<span class="badge ok">лонг</span>' : "";
-        const shortBadge = item.short_ready ? '<span class="badge ok">шорт</span>' : "";
-        const idle = (!item.long_ready && !item.short_ready) ? '<span class="badge no">ждать</span>' : "";
-        return `<button class="watch-item ${active}" data-symbol="${item.symbol}" type="button">
-          <span><b>${item.symbol}</b><br><span class="price">${fmt(item.last_price, 5)}</span> ${signed(item.change_24h_pct)}</span>
-          <span>${longBadge}${shortBadge}${idle}</span>
-        </button>`;
+      const groups = groupedWatchItems();
+      if (!watchGroupsReady) {
+        groups.forEach((group) => {
+          const hasSignal = group.items.some((item) => item.long_ready || item.short_ready);
+          if (hasSignal || group.items.some((item) => item.symbol === currentSymbol)) {
+            openWatchGroups.add(group.name);
+          }
+        });
+        watchGroupsReady = true;
+      }
+      watchlistEl.innerHTML = groups.map((group) => {
+        const open = openWatchGroups.has(group.name) ? "open" : "";
+        return `<details class="watch-group" data-group="${group.name}" ${open}>
+          <summary>
+            <span class="watch-group-title">${group.name}</span>
+            <span class="ready-dots">${groupReadyDots(group.items)}</span>
+          </summary>
+          ${group.items.map(watchItemHtml).join("")}
+        </details>`;
       }).join("");
     }
 
@@ -199,15 +366,21 @@
 
     function renderChecks(asset) {
       titleEl.textContent = asset.symbol;
-      const longText = asset.long_ready ? "лонг по плану разрешён" : "лонг: пропуск";
-      const shortText = asset.short_ready ? "шорт по плану разрешён" : "шорт: пропуск";
-      decisionEl.textContent = `${longText}. ${shortText}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
-      checksEl.innerHTML = asset.checks.map((row) => `
-        <tr>
-          <td>${row.name}<div class="muted">${row.detail}</div></td>
-          <td class="${row.long_ok ? "ok" : "no"}">${row.long_ok ? "да" : "нет"}</td>
-          <td class="${row.short_ok ? "ok" : "no"}">${row.short_ok ? "да" : "нет"}</td>
-        </tr>
+      const total = asset.strategy_count || asset.checks.length;
+      const longText = voteText("Лонг", asset.long_for, asset.long_against, total);
+      const shortText = voteText("Шорт", asset.short_for, asset.short_against, total);
+      const longGate = asset.long_ready ? "все фильтры за лонг" : "лонг не собран";
+      const shortGate = asset.short_ready ? "все фильтры за шорт" : "шорт не собран";
+      decisionEl.textContent = `${longText}. ${shortText}. ${longGate}, ${shortGate}. Закрытая 4ч свеча: ${asset.closed_candle_msk} МСК.`;
+      const groups = asset.groups || [];
+      treeEl.innerHTML = groups.map((group) => `
+        <details class="tree-group ${groupClass(group)}" open>
+          <summary>
+            <div class="tree-title">${group.name}</div>
+            <div class="tree-votes">${groupVoteHtml(group)}</div>
+          </summary>
+          ${group.checks.map(renderLeaf).join("")}
+        </details>
       `).join("");
       notesEl.innerHTML = asset.notes.map((note) => `<div>${note}</div>`).join("") +
         "<div>Это сверка фильтров, а не команда открывать сделку.</div>";
@@ -330,6 +503,13 @@
         setError(error.message);
       }
     });
+
+    watchlistEl.addEventListener("toggle", (event) => {
+      const details = event.target;
+      if (!(details instanceof HTMLDetailsElement) || !details.dataset.group) return;
+      if (details.open) openWatchGroups.add(details.dataset.group);
+      else openWatchGroups.delete(details.dataset.group);
+    }, true);
 
     document.getElementById("refresh").addEventListener("click", async () => {
       try {

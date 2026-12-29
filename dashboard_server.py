@@ -18,9 +18,11 @@ from check_plan_filters import (
     Candle,
     ChartPoint,
     CheckRow,
+    StrategyGroup,
     TrendSnapshot,
     analyze_symbol,
     load_markets,
+    watch_group_name,
 )
 
 
@@ -46,9 +48,26 @@ def chart_point_payload(point: ChartPoint) -> dict[str, object]:
 def check_payload(row: CheckRow) -> dict[str, object]:
     return {
         "name": row.name,
+        "group": row.group,
         "long_ok": row.long_ok,
         "short_ok": row.short_ok,
         "detail": row.detail,
+        "long_for": 1 if row.long_ok else 0,
+        "long_against": 0 if row.long_ok else 1,
+        "short_for": 1 if row.short_ok else 0,
+        "short_against": 0 if row.short_ok else 1,
+    }
+
+
+def group_payload(group: StrategyGroup) -> dict[str, object]:
+    return {
+        "name": group.name,
+        "long_for": group.long_for,
+        "long_against": group.long_against,
+        "short_for": group.short_for,
+        "short_against": group.short_against,
+        "strategy_count": group.strategy_count,
+        "checks": [check_payload(row) for row in group.checks],
     }
 
 
@@ -67,8 +86,14 @@ def analysis_payload(analysis: AssetAnalysis) -> dict[str, object]:
         "closed_candle_msk": analysis.closed_candle_msk,
         "long_ready": analysis.long_ready,
         "short_ready": analysis.short_ready,
+        "long_for": analysis.long_for,
+        "long_against": analysis.long_against,
+        "short_for": analysis.short_for,
+        "short_against": analysis.short_against,
+        "strategy_count": analysis.strategy_count,
         "candles": [chart_point_payload(point) for point in analysis.candles],
         "checks": [check_payload(row) for row in analysis.checks],
+        "groups": [group_payload(group) for group in analysis.groups],
         "notes": analysis.notes,
     }
 
@@ -92,10 +117,16 @@ def watchlist_payload() -> dict[str, object]:
         items.append(
             {
                 "symbol": analysis.symbol,
+                "group": watch_group_name(analysis.symbol),
                 "last_price": analysis.last_price,
                 "change_24h_pct": analysis.change_24h_pct,
                 "long_ready": analysis.long_ready,
                 "short_ready": analysis.short_ready,
+                "long_for": analysis.long_for,
+                "long_against": analysis.long_against,
+                "short_for": analysis.short_for,
+                "short_against": analysis.short_against,
+                "strategy_count": analysis.strategy_count,
             }
         )
         if selected is None:

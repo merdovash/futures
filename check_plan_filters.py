@@ -26,21 +26,43 @@ CANDLE_LIMIT = 40
 USUAL_FUNDING_PCT = 0.0032
 GRAM_THIN_VOLUME_USD = 2_000_000.0
 
-STOCK_SYMBOLS = frozenset({"NVDA", "TSLA", "AMD", "INTC", "ANT", "SPCX", "AMZN"})
+STOCK_SYMBOLS = frozenset({"NVDA", "TSLA", "AMD", "INTC", "ANT", "SPCX", "AMZN", "AAPL"})
 INDEX_SYMBOLS = frozenset({"US100", "SPY"})
-CRYPTO_SYMBOLS = frozenset({"BTC", "GRAM"})
-KNOWN_SYMBOLS = STOCK_SYMBOLS | INDEX_SYMBOLS | CRYPTO_SYMBOLS
-WATCHLIST = (
-    "US100",
-    "SPY",
-    "NVDA",
-    "AMD",
-    "INTC",
-    "TSLA",
-    "ANT",
-    "SPCX",
-    "BTC",
-    "GRAM",
+CRYPTO_SYMBOLS = frozenset({"BTC", "GRAM", "ETH"})
+METAL_SYMBOLS = frozenset({"XAU", "XAG", "PAXG", "XPT"})
+COMMODITY_SYMBOLS = frozenset({"WTI", "BRENTOIL", "NATGAS", "XCU"})
+FX_SYMBOLS = frozenset({"EURUSD"})
+KNOWN_SYMBOLS = (
+    STOCK_SYMBOLS
+    | INDEX_SYMBOLS
+    | CRYPTO_SYMBOLS
+    | METAL_SYMBOLS
+    | COMMODITY_SYMBOLS
+    | FX_SYMBOLS
+)
+WATCHLIST_GROUPS = (
+    ("Индексы", ("US100", "SPY")),
+    ("Текущие акции", ("NVDA", "AMD", "INTC", "TSLA", "ANT", "SPCX")),
+    ("Другие акции", ("AAPL", "AMZN")),
+    ("Крипто", ("BTC", "ETH", "GRAM")),
+    ("Металлы", ("XAU", "XAG", "PAXG", "XPT")),
+    ("Энергия и сырьё", ("WTI", "BRENTOIL", "NATGAS", "XCU")),
+    ("Валюты", ("EURUSD",)),
+)
+WATCHLIST = tuple(
+    symbol
+    for _, symbols in WATCHLIST_GROUPS
+    for symbol in symbols
+)
+GROUP_DIRECTION = "Направление актива"
+GROUP_MARKET = "Рынок"
+GROUP_RISK = "Риск хода"
+GROUP_CALENDAR = "Календарь"
+STRATEGY_GROUP_ORDER = (
+    GROUP_DIRECTION,
+    GROUP_MARKET,
+    GROUP_RISK,
+    GROUP_CALENDAR,
 )
 
 
@@ -86,9 +108,21 @@ class TrendSnapshot:
 @dataclass(frozen=True)
 class CheckRow:
     name: str
+    group: str
     long_ok: bool
     short_ok: bool
     detail: str
+
+
+@dataclass(frozen=True)
+class StrategyGroup:
+    name: str
+    long_for: int
+    long_against: int
+    short_for: int
+    short_against: int
+    strategy_count: int
+    checks: list[CheckRow]
 
 
 @dataclass(frozen=True)
@@ -124,8 +158,14 @@ class AssetAnalysis:
     closed_candle_msk: str
     long_ready: bool
     short_ready: bool
+    long_for: int
+    long_against: int
+    short_for: int
+    short_against: int
+    strategy_count: int
     candles: list[ChartPoint]
     checks: list[CheckRow]
+    groups: list[StrategyGroup]
     notes: list[str]
 
 
@@ -378,6 +418,13 @@ def is_stock_like(symbol: str) -> bool:
     return symbol in STOCK_SYMBOLS or symbol in INDEX_SYMBOLS
 
 
+def watch_group_name(symbol: str) -> str:
+    for group_name, symbols in WATCHLIST_GROUPS:
+        if symbol in symbols:
+            return group_name
+    return "Прочее"
+
+
 def moscow_now(now_utc: datetime) -> datetime:
     return now_utc.astimezone(MOSCOW_TZ)
 
@@ -449,6 +496,7 @@ def evaluate_checks(
     rows: list[CheckRow] = [
         CheckRow(
             name="4ч свеча актива",
+            group=GROUP_DIRECTION,
             long_ok=long_candle,
             short_ok=short_candle,
             detail=(
@@ -463,6 +511,7 @@ def evaluate_checks(
     rows.append(
         CheckRow(
             name="SMA6 / SMA18",
+            group=GROUP_DIRECTION,
             long_ok=long_sma,
             short_ok=short_sma,
             detail=(
@@ -488,15 +537,20 @@ def evaluate_checks(
             long_market = True
             short_market = True
             market_detail = "для самого BTC отдельный индексный фильтр не ставится"
-    else:
+    elif is_stock_like(symbol):
         long_market = us100_dir != "медвежья" and not indices_disagree
         short_market = us100_dir != "бычья" and not indices_disagree
         market_detail = f"US100 {us100_dir}, SPY {spy_dir}"
         if indices_disagree:
             market_detail += "; индексы смотрят в разные стороны"
+    else:
+        long_market = True
+        short_market = True
+        market_detail = "для этого актива отдельный индексный фильтр не ставится"
     rows.append(
         CheckRow(
             name="Фильтр рынка",
+            group=GROUP_MARKET,
             long_ok=long_market,
             short_ok=short_market,
             detail=market_detail,
@@ -509,6 +563,7 @@ def evaluate_checks(
     rows.append(
         CheckRow(
             name="Не догонять ход",
+            group=GROUP_RISK,
             long_ok=long_chase,
             short_ok=short_chase,
             detail=f"изменение за 24ч {snapshot.change_24h_pct:.2f}%, порог тейка {tp:.1f}%",
@@ -520,6 +575,7 @@ def evaluate_checks(
     rows.append(
         CheckRow(
             name="Диапазон vs стоп",
+            group=GROUP_RISK,
             long_ok=range_ok,
             short_ok=range_ok,
             detail=(
@@ -533,6 +589,7 @@ def evaluate_checks(
     rows.append(
         CheckRow(
             name="Календарь",
+            group=GROUP_CALENDAR,
             long_ok=calendar_ok,
             short_ok=calendar_ok,
             detail=calendar.reason,
@@ -625,8 +682,14 @@ def analyze_symbol(
         ),
         long_ready=all_ok(checks, "long"),
         short_ready=all_ok(checks, "short"),
+        long_for=count_votes(checks, "long")[0],
+        long_against=count_votes(checks, "long")[1],
+        short_for=count_votes(checks, "short")[0],
+        short_against=count_votes(checks, "short")[1],
+        strategy_count=len(checks),
         candles=build_chart_points(candles, now_utc),
         checks=checks,
+        groups=group_checks(checks),
         notes=extra_notes(symbol, market, funding),
     )
 
@@ -644,9 +707,13 @@ def extra_notes(symbol: str, market: MarketInfo, funding: FundingInfo | None) ->
             note += f" Ставка выше обычного ориентира {USUAL_FUNDING_PCT:.4f}%."
         notes.append(note)
     volume_note = f"Суточный оборот: {market.daily_quote_volume:.0f} USD."
-    if symbol == "GRAM" and market.daily_quote_volume < GRAM_THIN_VOLUME_USD:
-        volume_note += " Для GRAM рынок тонкий, стоп может исполниться с проскальзыванием."
+    if market.daily_quote_volume < GRAM_THIN_VOLUME_USD:
+        volume_note += " Рынок тонкий, стоп может исполниться с проскальзыванием."
     notes.append(volume_note)
+    if symbol != "GRAM":
+        notes.append(
+            "Тейк и стоп для фильтров пока общие: +4% / −2%, кроме GRAM."
+        )
     return notes
 
 
@@ -657,6 +724,40 @@ def all_ok(rows: Iterable[CheckRow], side: str) -> bool:
         if side == "short" and not row.short_ok:
             return False
     return True
+
+
+def group_checks(rows: list[CheckRow]) -> list[StrategyGroup]:
+    groups: list[StrategyGroup] = []
+    for group_name in STRATEGY_GROUP_ORDER:
+        group_rows = [row for row in rows if row.group == group_name]
+        if not group_rows:
+            continue
+        long_for, long_against = count_votes(group_rows, "long")
+        short_for, short_against = count_votes(group_rows, "short")
+        groups.append(
+            StrategyGroup(
+                name=group_name,
+                long_for=long_for,
+                long_against=long_against,
+                short_for=short_for,
+                short_against=short_against,
+                strategy_count=len(group_rows),
+                checks=group_rows,
+            )
+        )
+    return groups
+
+
+def count_votes(rows: list[CheckRow], side: str) -> tuple[int, int]:
+    votes_for = 0
+    votes_against = 0
+    for row in rows:
+        is_for = row.long_ok if side == "long" else row.short_ok
+        if is_for:
+            votes_for += 1
+        else:
+            votes_against += 1
+    return votes_for, votes_against
 
 
 def print_report(
@@ -686,8 +787,10 @@ def print_report(
     print("-" * 88)
     long_ready = all_ok(rows, "long")
     short_ready = all_ok(rows, "short")
-    print(f"Лонг по плану: {'разрешён' if long_ready else 'пропуск'}")
-    print(f"Шорт по плану: {'разрешён' if short_ready else 'пропуск'}")
+    long_for, long_against = count_votes(rows, "long")
+    short_for, short_against = count_votes(rows, "short")
+    print(f"Лонг по плану: {'разрешён' if long_ready else 'пропуск'}; за {long_for}, против {long_against}")
+    print(f"Шорт по плану: {'разрешён' if short_ready else 'пропуск'}; за {short_for}, против {short_against}")
     print()
     for note in notes:
         print(note)
