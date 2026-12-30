@@ -242,6 +242,19 @@
       padding: 16px 20px 20px;
     }
     .ops-panel h2 { margin: 0 0 8px; font-size: 18px; }
+    .ops-periods { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    .ops-periods[hidden] { display: none; }
+    .ops-periods button {
+      padding: 5px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .ops-periods button[aria-pressed="true"] { border-color: var(--blue); color: var(--text); }
     .ops-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1525,6 +1538,7 @@
       <div class="muted chart-readout" id="chart-readout">Свеча не выбрана.</div>
       <section class="ops-panel ops-inline" id="ops-stats">
         <h2 id="ops-title">Статистика операций</h2>
+        <div class="ops-periods" id="ops-periods" hidden></div>
         <div class="muted" id="ops-period">Статистика ещё не собрана.</div>
         <div class="ops-grid" id="ops-totals"></div>
         <div id="ops-trades"></div>
@@ -1685,6 +1699,8 @@
     const opsStatsEl = document.getElementById("ops-stats");
     const opsTitleEl = document.getElementById("ops-title");
     const opsPeriodEl = document.getElementById("ops-period");
+    const opsPeriodsEl = document.getElementById("ops-periods");
+    let opsPeriodKey = "";
     const opsTotalsEl = document.getElementById("ops-totals");
     const opsTradesEl = document.getElementById("ops-trades");
     const chartWrapEl = document.querySelector(".chart-wrap");
@@ -2933,8 +2949,42 @@
       }).join("");
     }
 
+    function statsPeriodKey(stats) {
+      const days = stats.period && stats.period.requested_days;
+      return days ? String(days) : "all";
+    }
+
+    function statsPeriodLabel(stats) {
+      const days = stats.period && stats.period.requested_days;
+      return days ? `${days} дн.` : "Всё время";
+    }
+
+    function calculatedStats() {
+      const history = tradeStats && Array.isArray(tradeStats.history) ? tradeStats.history : [];
+      return history.find((item) => statsPeriodKey(item) === opsPeriodKey) || null;
+    }
+
+    function renderStatsPeriods() {
+      const history = tradeStats && tradeStats.updated_at && Array.isArray(tradeStats.history) ? tradeStats.history : [];
+      opsPeriodsEl.hidden = !history.length;
+      const selected = calculatedStats() ? opsPeriodKey : "";
+      opsPeriodsEl.innerHTML = history.length
+        ? [["", tradeStats], ...history.map((item) => [statsPeriodKey(item), item])]
+          .map(([key, item]) => `<button type="button" data-ops-period="${key}" aria-pressed="${key === selected}">${statsPeriodLabel(item)}</button>`)
+          .join("")
+        : "";
+    }
+
+    opsPeriodsEl.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-ops-period]");
+      if (!button || !tradeStats) return;
+      opsPeriodKey = button.dataset.opsPeriod;
+      renderTradeStats(tradeStats);
+    });
+
     function tradesForView() {
-      const trades = tradeStats && Array.isArray(tradeStats.trades) ? tradeStats.trades : [];
+      const source = calculatedStats() || tradeStats;
+      const trades = source && Array.isArray(source.trades) ? source.trades : [];
       if (viewMode === "all-stats") return trades;
       return trades.filter((trade) => String(trade.ticker || "").toUpperCase() === currentSymbol);
     }
@@ -3752,7 +3802,10 @@
       return number > 0 ? "up" : "down";
     }
 
-    function renderTradeStats(payload) {
+    function renderTradeStats(snapshot) {
+      renderStatsPeriods();
+      const calculated = calculatedStats();
+      const payload = calculated || snapshot;
       const currency = payload.currency || "USDT";
       const totals = payload.totals || {};
       const period = payload.period || {};
@@ -3763,10 +3816,16 @@
         return;
       }
       const days = period.requested_days || "н/д";
+      const range = `${feeWhenText(period.from)} — ${feeWhenText(period.to)}`;
+      const periodText = calculated
+        ? `Расчётный итог за ${period.requested_days ? `${days} дн.` : "всё время"}: ${range}. Посчитан по сохранённой истории.`
+        : `Период ${days} дн.: ${range}. Снимок ${feeWhenText(payload.updated_at)}.`;
       const trades = tradesForView();
       if (viewMode === "all-stats") {
         opsTitleEl.textContent = "Статистика операций: все активы";
-        opsPeriodEl.textContent = `Период ${days} дн.: ${feeWhenText(period.from)} — ${feeWhenText(period.to)}. Снимок ${feeWhenText(payload.updated_at)}.`;
+        opsPeriodEl.textContent = calculated
+          ? `${periodText} Фандинг учтён целиком по позициям, закрытым за период, и по открытым сейчас.`
+          : periodText;
         const outcome = totals.result_after_fees_and_funding;
         const fundingUnknown = totals.funding === null || totals.funding === undefined;
         opsTotalsEl.innerHTML = `
@@ -3780,7 +3839,9 @@
         `;
       } else {
         opsTitleEl.textContent = `Статистика операций: ${currentSymbol}`;
-        opsPeriodEl.textContent = `Период ${days} дн.: ${feeWhenText(period.from)} — ${feeWhenText(period.to)}. Снимок ${feeWhenText(payload.updated_at)}. По активу показаны закрытые сделки из списка Walt.`;
+        opsPeriodEl.textContent = calculated
+          ? `${periodText} По активу показаны закрытые сделки.`
+          : `${periodText} По активу показаны закрытые сделки из списка Walt.`;
         const profitCount = trades.filter((trade) => Number(trade.result_after_close_fee) > 0).length;
         const lossCount = trades.filter((trade) => Number(trade.result_after_close_fee) < 0).length;
         const before = trades.reduce((sum, trade) => sum + (Number(trade.result_before_fee) || 0), 0);

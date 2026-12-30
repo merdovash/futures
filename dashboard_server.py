@@ -43,7 +43,14 @@ from check_plan_filters import (
     summary_payload,
     watch_group_name,
 )
-from trade_ledger import ledger_payload, sync_if_connected
+from trade_ledger import (
+    history_stats,
+    keep_trade_stats_fresh,
+    ledger_payload,
+    refresh_trade_stats,
+    request_stats_refresh,
+    sync_if_connected,
+)
 from futures_db import DatabaseError
 from futures_store import (
     FeeRecord,
@@ -749,6 +756,7 @@ def dashboard_settings_payload() -> dict[str, object]:
 
 
 def trade_stats_payload() -> dict[str, object]:
+    refresh_trade_stats()
     snapshot = load_trade_stats()
     settings = load_fee_settings()
     history_raw = settings.get("history")
@@ -758,6 +766,18 @@ def trade_stats_payload() -> dict[str, object]:
             record = fee_record_from_payload(item)
             if record is not None:
                 history.append(record)
+    add_trade_fees(snapshot, history)
+    calculated: list[dict[str, object]] = []
+    for record in history_stats():
+        item = trade_stats_from_record(record)
+        add_trade_fees(item, history)
+        calculated.append(item)
+    snapshot["history"] = calculated
+    snapshot["current_fee_percent"] = settings.get("fee_percent")
+    return snapshot
+
+
+def add_trade_fees(snapshot: dict[str, object], history: list[dict[str, object]]) -> None:
     raw_trades = snapshot.get("trades")
     trades: list[dict[str, object]] = []
     if isinstance(raw_trades, list):
@@ -769,8 +789,6 @@ def trade_stats_payload() -> dict[str, object]:
             trade["fee_percent"] = fee_at(when, history) if when is not None else None
             trades.append(trade)
     snapshot["trades"] = trades
-    snapshot["current_fee_percent"] = settings.get("fee_percent")
-    return snapshot
 
 
 def save_trade_stats(payload: object) -> dict[str, object]:
@@ -859,10 +877,17 @@ def refresh_live_positions(force: bool = False) -> None:
         ):
             return
         try:
+            before = positions_signature(load_positions_state().positions)
             save_agent_positions(live_positions_snapshot())
         except WaltMcpError:
             return
         remember_positions_refresh(datetime.now(tz=timezone.utc))
+        if positions_signature(load_positions_state().positions) != before:
+            request_stats_refresh()
+
+
+def positions_signature(positions: list[StoredPosition]) -> set[tuple[int, str, Decimal | None]]:
+    return {(item.contract_id, item.side, item.value_base) for item in positions}
 
 
 def data_at_unix_for_market(market_id: int, positions_at: datetime | None) -> int | None:
@@ -1039,6 +1064,7 @@ def trade_execute(payload: object) -> dict[str, object]:
         }
     )
     sync_if_connected()
+    request_stats_refresh()
     return snapshot
 
 
@@ -1481,6 +1507,7 @@ def main() -> int:
     host, port, enable_https = parse_listen_args(sys.argv[1:])
     lan_ip = lan_address()
     threading.Thread(target=load_indicator_reliability, daemon=True).start()
+    threading.Thread(target=keep_trade_stats_fresh, daemon=True).start()
     server = ThreadingHTTPServer((host, port), DashboardHandler)
     https_server = start_https_server() if enable_https else None
     print(f"Дашборд: http://127.0.0.1:{port}")

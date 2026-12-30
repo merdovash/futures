@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+
+from psycopg2.extras import execute_values
 
 from futures_db import db_cursor, fetch_all, fetch_one
 
@@ -133,6 +135,23 @@ class OrderRecord:
     fee_delta: Decimal | None
     matched: bool | None
     synced_at: datetime | None
+    order_type: str = ""
+    requested_size: Decimal | None = None
+    requested_price: Decimal | None = None
+    accounting_base: Decimal | None = None
+    filled_base: Decimal | None = None
+    trigger_price: Decimal | None = None
+    limit_price: Decimal | None = None
+    valid_to: datetime | None = None
+    roi: Decimal | None = None
+    venue_fee: Decimal | None = None
+    integrator_fee: Decimal | None = None
+    liquidation_fee: Decimal | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    canceled_at: datetime | None = None
+    sort_at: datetime | None = None
+    settled: bool = False
 
 
 def as_text(value: object) -> str:
@@ -639,6 +658,18 @@ def clear_pending_oauth() -> None:
         cursor.execute("DELETE FROM futures_walt_oauth_pending WHERE id = 1")
 
 
+ORDER_COLUMN_NAMES = (
+    "order_id", "position_id", "contract_id", "symbol", "side", "category", "status",
+    "leverage", "filled_at", "filled_price", "filled_quote", "margin_quote",
+    "margin_returned", "pnl_quote", "fee_percent", "expected_fee", "actual_fee",
+    "fee_delta", "matched", "synced_at",
+    "order_type", "requested_size", "requested_price", "accounting_base", "filled_base",
+    "trigger_price", "limit_price", "valid_to", "roi", "venue_fee", "integrator_fee",
+    "liquidation_fee", "created_at", "updated_at", "canceled_at", "sort_at", "settled",
+)
+ORDER_COLUMNS = ", ".join(ORDER_COLUMN_NAMES)
+
+
 def order_from_row(row: tuple[object, ...]) -> OrderRecord:
     contract_id = as_int(row[2])
     return OrderRecord(
@@ -662,72 +693,243 @@ def order_from_row(row: tuple[object, ...]) -> OrderRecord:
         fee_delta=as_decimal(row[17]),
         matched=as_bool(row[18]),
         synced_at=as_datetime(row[19]),
+        order_type=as_text(row[20]),
+        requested_size=as_decimal(row[21]),
+        requested_price=as_decimal(row[22]),
+        accounting_base=as_decimal(row[23]),
+        filled_base=as_decimal(row[24]),
+        trigger_price=as_decimal(row[25]),
+        limit_price=as_decimal(row[26]),
+        valid_to=as_datetime(row[27]),
+        roi=as_decimal(row[28]),
+        venue_fee=as_decimal(row[29]),
+        integrator_fee=as_decimal(row[30]),
+        liquidation_fee=as_decimal(row[31]),
+        created_at=as_datetime(row[32]),
+        updated_at=as_datetime(row[33]),
+        canceled_at=as_datetime(row[34]),
+        sort_at=as_datetime(row[35]),
+        settled=as_bool(row[36]) is True,
     )
 
 
-ORDER_COLUMNS = """
-  order_id, position_id, contract_id, symbol, side, category, status,
-  leverage, filled_at, filled_price, filled_quote, margin_quote,
-  margin_returned, pnl_quote, fee_percent, expected_fee, actual_fee,
-  fee_delta, matched, synced_at
-"""
-
-
 def save_order(order: OrderRecord) -> None:
+    save_orders([order])
+
+
+def save_orders(orders: list[OrderRecord]) -> None:
+    if not orders:
+        return
+    updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in ORDER_COLUMN_NAMES[1:])
+    with db_cursor() as cursor:
+        execute_values(
+            cursor,
+            f"""
+            INSERT INTO futures_orders ({ORDER_COLUMNS}) VALUES %s
+            ON CONFLICT (order_id) DO UPDATE SET {updates}
+            """,
+            [astuple(order) for order in orders],
+        )
+
+
+def settled_order_ids(order_ids: list[str]) -> set[str]:
+    if not order_ids:
+        return set()
+    rows = fetch_all(
+        "SELECT order_id FROM futures_orders WHERE settled AND order_id = ANY(%s)",
+        (order_ids,),
+    )
+    return {as_text(row[0]) for row in rows}
+
+
+def unsettled_order_ids(limit: int) -> list[str]:
+    rows = fetch_all(
+        """
+        SELECT order_id FROM futures_orders
+        WHERE NOT settled
+        ORDER BY synced_at ASC NULLS FIRST
+        LIMIT %s
+        """,
+        (limit,),
+    )
+    return [as_text(row[0]) for row in rows]
+
+
+def mark_order_checked(order_id: str, checked_at: datetime) -> None:
     with db_cursor() as cursor:
         cursor.execute(
-            f"""
-            INSERT INTO futures_orders ({ORDER_COLUMNS})
-            VALUES (
-              %s, %s, %s, %s, %s, %s, %s,
-              %s, %s, %s, %s, %s,
-              %s, %s, %s, %s, %s,
-              %s, %s, %s
-            )
-            ON CONFLICT (order_id) DO UPDATE SET
-              position_id = EXCLUDED.position_id,
-              contract_id = EXCLUDED.contract_id,
-              symbol = EXCLUDED.symbol,
-              side = EXCLUDED.side,
-              category = EXCLUDED.category,
-              status = EXCLUDED.status,
-              leverage = EXCLUDED.leverage,
-              filled_at = EXCLUDED.filled_at,
-              filled_price = EXCLUDED.filled_price,
-              filled_quote = EXCLUDED.filled_quote,
-              margin_quote = EXCLUDED.margin_quote,
-              margin_returned = EXCLUDED.margin_returned,
-              pnl_quote = EXCLUDED.pnl_quote,
-              fee_percent = EXCLUDED.fee_percent,
-              expected_fee = EXCLUDED.expected_fee,
-              actual_fee = EXCLUDED.actual_fee,
-              fee_delta = EXCLUDED.fee_delta,
-              matched = EXCLUDED.matched,
-              synced_at = EXCLUDED.synced_at
-            """,
-            (
-                order.order_id,
-                order.position_id,
-                order.contract_id,
-                order.symbol,
-                order.side,
-                order.category,
-                order.status,
-                order.leverage,
-                order.filled_at,
-                order.filled_price,
-                order.filled_quote,
-                order.margin_quote,
-                order.margin_returned,
-                order.pnl_quote,
-                order.fee_percent,
-                order.expected_fee,
-                order.actual_fee,
-                order.fee_delta,
-                order.matched,
-                order.synced_at,
-            ),
+            "UPDATE futures_orders SET synced_at = %s WHERE order_id = %s",
+            (checked_at, order_id),
         )
+
+
+@dataclass
+class HistorySyncState:
+    orders_backfilled: bool
+    orders_synced_until: datetime | None
+    stats_synced_at: datetime | None
+    archive_from: datetime | None
+
+
+def load_history_sync() -> HistorySyncState:
+    row = fetch_one(
+        """
+        SELECT orders_backfilled, orders_synced_until, stats_synced_at, archive_from
+        FROM futures_history_sync WHERE id = 1
+        """
+    )
+    if row is None:
+        return HistorySyncState(False, None, None, None)
+    return HistorySyncState(
+        as_bool(row[0]) is True, as_datetime(row[1]), as_datetime(row[2]), as_datetime(row[3])
+    )
+
+
+def save_orders_sync(synced_until: datetime | None) -> None:
+    with db_cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE futures_history_sync
+            SET orders_backfilled = TRUE,
+                orders_synced_until = GREATEST(orders_synced_until, %s::timestamptz)
+            WHERE id = 1
+            """,
+            (synced_until,),
+        )
+
+
+def save_stats_sync(synced_at: datetime) -> None:
+    with db_cursor() as cursor:
+        cursor.execute(
+            "UPDATE futures_history_sync SET stats_synced_at = %s WHERE id = 1",
+            (synced_at,),
+        )
+
+
+def replace_closed_trades(since: datetime, trades: list[StoredTrade], continuous: bool) -> None:
+    """Заменить накопленные сделки начиная с since свежим списком Walt."""
+    with db_cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE futures_history_sync
+            SET archive_from = CASE WHEN %s THEN LEAST(archive_from, %s::timestamptz)
+                                    ELSE %s::timestamptz END
+            WHERE id = 1
+            """,
+            (continuous, since, since),
+        )
+        cursor.execute("DELETE FROM futures_closed_trades WHERE closed_at >= %s", (since,))
+        if trades:
+            execute_values(
+                cursor,
+                """
+                INSERT INTO futures_closed_trades (
+                  ticker, side, closed_by, closed_at, result_before_fee, close_fee,
+                  result_after_close_fee
+                ) VALUES %s
+                """,
+                [astuple(trade) for trade in trades],
+            )
+
+
+def load_closed_trades(since: datetime | None) -> list[StoredTrade]:
+    rows = fetch_all(
+        """
+        SELECT ticker, side, closed_by, closed_at, result_before_fee, close_fee,
+               result_after_close_fee
+        FROM futures_closed_trades
+        WHERE %s::timestamptz IS NULL OR closed_at >= %s::timestamptz
+        ORDER BY closed_at DESC, id
+        """,
+        (since, since),
+    )
+    return [
+        StoredTrade(
+            ticker=as_text(row[0]),
+            side=as_text(row[1]),
+            closed_by=as_text(row[2]),
+            closed_at=as_datetime(row[3]),
+            result_before_fee=as_decimal(row[4]),
+            close_fee=as_decimal(row[5]),
+            result_after_close_fee=as_decimal(row[6]),
+        )
+        for row in rows
+    ]
+
+
+@dataclass
+class ClosedPosition:
+    position_id: str
+    contract_id: int
+    symbol: str
+    side: str
+    leverage: Decimal | None
+    value_base: Decimal | None
+    margin_quote: Decimal | None
+    avg_entry_price: Decimal | None
+    close_price: Decimal | None
+    liquidation_price: Decimal | None
+    funding_paid_quote: Decimal | None
+    fee_quote: Decimal | None
+    opened_at: datetime | None
+    closed_at: datetime | None
+    synced_at: datetime | None
+
+
+CLOSED_POSITION_COLUMN_NAMES = (
+    "position_id", "contract_id", "symbol", "side", "leverage", "value_base",
+    "margin_quote", "avg_entry_price", "close_price", "liquidation_price",
+    "funding_paid_quote", "fee_quote", "opened_at", "closed_at", "synced_at",
+)
+
+
+def save_closed_positions(positions: list[ClosedPosition]) -> None:
+    if not positions:
+        return
+    updates = ", ".join(
+        f"{name} = COALESCE(EXCLUDED.{name}, futures_closed_positions.{name})"
+        for name in CLOSED_POSITION_COLUMN_NAMES[1:]
+    )
+    with db_cursor() as cursor:
+        execute_values(
+            cursor,
+            f"""
+            INSERT INTO futures_closed_positions ({", ".join(CLOSED_POSITION_COLUMN_NAMES)})
+            VALUES %s
+            ON CONFLICT (position_id) DO UPDATE SET {updates}
+            """,
+            [astuple(position) for position in positions],
+        )
+
+
+def load_closed_positions() -> list[ClosedPosition]:
+    rows = fetch_all(
+        f"""
+        SELECT {", ".join(CLOSED_POSITION_COLUMN_NAMES)}
+        FROM futures_closed_positions
+        ORDER BY closed_at DESC NULLS LAST
+        """
+    )
+    return [
+        ClosedPosition(
+            position_id=as_text(row[0]),
+            contract_id=as_int(row[1]) or 0,
+            symbol=as_text(row[2]),
+            side=as_text(row[3]),
+            leverage=as_decimal(row[4]),
+            value_base=as_decimal(row[5]),
+            margin_quote=as_decimal(row[6]),
+            avg_entry_price=as_decimal(row[7]),
+            close_price=as_decimal(row[8]),
+            liquidation_price=as_decimal(row[9]),
+            funding_paid_quote=as_decimal(row[10]),
+            fee_quote=as_decimal(row[11]),
+            opened_at=as_datetime(row[12]),
+            closed_at=as_datetime(row[13]),
+            synced_at=as_datetime(row[14]),
+        )
+        for row in rows
+    ]
 
 
 def list_orders(symbol: str) -> list[OrderRecord]:
