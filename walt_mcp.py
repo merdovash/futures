@@ -1,7 +1,7 @@
 """Клиент Walt MCP для дашборда: OAuth, чтение счёта и сделки.
 
 Дашборд сам проходит OAuth и вызывает инструменты MCP.
-Токены хранятся в cache/walt_oauth.json и в git не попадают.
+Токены хранятся в PostgreSQL portal и в git не попадают.
 """
 
 from __future__ import annotations
@@ -17,18 +17,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from pathlib import Path
 
 from check_plan_filters import WATCHLIST, risk_plan
+from futures_store import (
+    PendingOAuthRecord,
+    WaltTokensRecord,
+    clear_pending_oauth as clear_stored_pending_oauth,
+    load_pending_oauth as load_stored_pending_oauth,
+    load_walt_tokens,
+    save_pending_oauth as save_stored_pending_oauth,
+    save_walt_tokens,
+)
 from portal_auth import load_env_file
 
 
-ROOT = Path(__file__).resolve().parent
-CACHE_DIR = ROOT / "cache"
-TOKEN_FILE = CACHE_DIR / "walt_oauth.json"
-PENDING_OAUTH_FILE = CACHE_DIR / "walt_oauth_pending.json"
 MCP_URL = "https://wallettg.net/bot-relay/public-api/mcp"
 AUTH_SERVER = "https://wallettg.net/bot-relay/public-api"
 AUTHORIZE_URL = AUTH_SERVER + "/oauth/v1/authorize"
@@ -38,7 +42,6 @@ DEFAULT_LOCAL_REDIRECT_URI = "http://127.0.0.1:8765/oauth/callback"
 STANDARD_MARGIN = Decimal("50")
 PROTOCOL_VERSION = "2025-11-25"
 CLIENT_NAME = "Futures dashboard"
-MSK = timezone(timedelta(hours=3))
 HTTP_TIMEOUT = 30
 PREVIEW_TTL_SECONDS = 80
 TOKEN_REFRESH_SKEW = 60
@@ -232,82 +235,59 @@ def parse_sse_json(raw: bytes) -> object:
 
 
 def load_tokens() -> OAuthTokens | None:
-    if not TOKEN_FILE.exists():
+    record = load_walt_tokens()
+    if record is None:
         return None
-    try:
-        payload = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    data = json_object(payload)
-    client_id = as_text(data.get("client_id"))
-    access_token = as_text(data.get("access_token"))
-    refresh_token = as_text(data.get("refresh_token"))
-    expires_at = as_decimal(data.get("expires_at"))
-    if client_id == "" or access_token == "" or expires_at is None:
+    if record.client_id == "" or record.access_token == "":
         return None
     return OAuthTokens(
-        client_id=client_id,
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_at=float(expires_at),
-        scope=as_text(data.get("scope")),
-        redirect_uri=as_text(data.get("redirect_uri")),
+        client_id=record.client_id,
+        access_token=record.access_token,
+        refresh_token=record.refresh_token,
+        expires_at=record.expires_at.timestamp(),
+        scope=record.scope,
+        redirect_uri=record.redirect_uri,
     )
 
 
 def save_tokens(tokens: OAuthTokens) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "client_id": tokens.client_id,
-        "access_token": tokens.access_token,
-        "refresh_token": tokens.refresh_token,
-        "expires_at": tokens.expires_at,
-        "scope": tokens.scope,
-        "redirect_uri": tokens.redirect_uri,
-    }
-    tmp_path = TOKEN_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(TOKEN_FILE)
+    save_walt_tokens(
+        WaltTokensRecord(
+            client_id=tokens.client_id,
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+            expires_at=datetime.fromtimestamp(tokens.expires_at, tz=timezone.utc),
+            scope=tokens.scope,
+            redirect_uri=tokens.redirect_uri,
+        )
+    )
 
 
 def load_pending_oauth() -> PendingOAuth | None:
-    if not PENDING_OAUTH_FILE.exists():
-        return None
-    try:
-        payload = json.loads(PENDING_OAUTH_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    data = json_object(payload)
-    state = as_text(data.get("state"))
-    verifier = as_text(data.get("code_verifier"))
-    client_id = as_text(data.get("client_id"))
-    pending_redirect = as_text(data.get("redirect_uri"))
-    if state == "" or verifier == "" or client_id == "":
+    record = load_stored_pending_oauth()
+    if record is None:
         return None
     return PendingOAuth(
-        state=state,
-        code_verifier=verifier,
-        client_id=client_id,
-        redirect_uri=pending_redirect,
+        state=record.state,
+        code_verifier=record.code_verifier,
+        client_id=record.client_id,
+        redirect_uri=record.redirect_uri,
     )
 
 
 def save_pending_oauth(pending: PendingOAuth) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "state": pending.state,
-        "code_verifier": pending.code_verifier,
-        "client_id": pending.client_id,
-        "redirect_uri": pending.redirect_uri,
-    }
-    tmp_path = PENDING_OAUTH_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(PENDING_OAUTH_FILE)
+    save_stored_pending_oauth(
+        PendingOAuthRecord(
+            state=pending.state,
+            code_verifier=pending.code_verifier,
+            client_id=pending.client_id,
+            redirect_uri=pending.redirect_uri,
+        )
+    )
 
 
 def clear_pending_oauth() -> None:
-    if PENDING_OAUTH_FILE.exists():
-        PENDING_OAUTH_FILE.unlink()
+    clear_stored_pending_oauth()
 
 
 def redirect_uri() -> str:
@@ -1090,14 +1070,14 @@ def execute_preview(preview_id: str) -> dict[str, object]:
         "side": pending.side,
         "result": result,
         "positions": positions,
-        "updated_at_msk": datetime.now(tz=timezone.utc).astimezone(MSK).strftime("%Y-%m-%d %H:%M"),
+        "updated_at": datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z"),
     }
 
 
 def live_positions_snapshot() -> dict[str, object]:
-    now_msk = datetime.now(tz=timezone.utc).astimezone(MSK)
+    now_utc = datetime.now(tz=timezone.utc)
     return {
-        "updated_at_msk": now_msk.strftime("%Y-%m-%d %H:%M:%S"),
-        "updated_at_unix": int(now_msk.timestamp()),
+        "updated_at": now_utc.isoformat().replace("+00:00", "Z"),
+        "updated_at_unix": int(now_utc.timestamp()),
         "positions": open_positions(),
     }

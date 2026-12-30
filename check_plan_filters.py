@@ -15,8 +15,27 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Iterable
+
+from futures_store import (
+    IndicatorPeriodScore,
+    IndicatorScoreRun,
+    RiskOverride as StoredRiskOverride,
+    delete_indicator_period_scores_before,
+    delete_other_indicator_horizons,
+    latest_indicator_periods,
+    load_indicator_period_scores,
+    load_indicator_score_run,
+    load_indicator_settings as load_stored_indicator_settings,
+    load_risk_overrides as load_stored_risk_overrides,
+    load_scored_period_keys,
+    save_indicator_period_scores,
+    save_indicator_score_run,
+    save_indicator_settings as save_stored_indicator_settings,
+    save_risk_overrides as save_stored_risk_overrides,
+)
 
 
 LIGHTER_BASE_URL = "https://mainnet.zklighter.elliot.ai"
@@ -32,8 +51,6 @@ FUNDING_MEMORY_TTL = timedelta(minutes=15)
 USUAL_FUNDING_PCT = 0.0032
 GRAM_THIN_VOLUME_USD = 2_000_000.0
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
-RISK_OVERRIDES_FILE = Path(__file__).resolve().parent / "risk_overrides.json"
-DISABLED_INDICATORS_FILE = Path(__file__).resolve().parent / "disabled_indicators.json"
 CACHE_LOCK = threading.Lock()
 RISK_LOCK = threading.Lock()
 INDICATOR_LOCK = threading.Lock()
@@ -41,7 +58,6 @@ RELIABILITY_LOCK = threading.Lock()
 RELIABILITY_CANDLES = 180
 RELIABILITY_HORIZON = 6
 RELIABILITY_TTL = timedelta(minutes=30)
-RELIABILITY_CACHE_FILE = CACHE_DIR / "indicator_reliability.json"
 RELIABILITY_COMPUTE_LOCK = threading.Lock()
 _reliability_cache: dict[str, dict[str, object]] | None = None
 _reliability_cache_at: datetime | None = None
@@ -691,6 +707,8 @@ def default_risk_plan(symbol: str) -> RiskPlan:
 def as_override_number(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
+    if isinstance(value, Decimal):
+        return float(value)
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str) and value != "":
@@ -722,35 +740,32 @@ def risk_plan_from_override(item: object) -> RiskPlan | None:
 
 
 def load_risk_overrides() -> dict[str, RiskPlan]:
-    if not RISK_OVERRIDES_FILE.exists():
-        return {}
-    try:
-        payload = json.loads(RISK_OVERRIDES_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(payload, dict):
-        return {}
     overrides: dict[str, RiskPlan] = {}
-    for symbol, item in payload.items():
-        if not isinstance(symbol, str) or symbol == "":
-            continue
-        plan = risk_plan_from_override(item)
+    for item in load_stored_risk_overrides():
+        plan = risk_plan_from_override(
+            {
+                "leverage": item.leverage,
+                "take_profit_pct": item.take_profit_pct,
+                "stop_pct": item.stop_pct,
+            }
+        )
         if plan is not None:
-            overrides[symbol.upper()] = plan
+            overrides[item.symbol] = plan
     return overrides
 
 
 def save_risk_overrides(overrides: dict[str, RiskPlan]) -> None:
-    payload: dict[str, dict[str, object]] = {}
+    stored: list[StoredRiskOverride] = []
     for symbol, plan in overrides.items():
-        payload[symbol] = {
-            "leverage": plan.leverage,
-            "take_profit_pct": plan.take_profit_pct,
-            "stop_pct": plan.stop_pct,
-        }
-    tmp_path = RISK_OVERRIDES_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(RISK_OVERRIDES_FILE)
+        stored.append(
+            StoredRiskOverride(
+                symbol=symbol,
+                leverage=plan.leverage,
+                take_profit_pct=Decimal(str(plan.take_profit_pct)),
+                stop_pct=Decimal(str(plan.stop_pct)),
+            )
+        )
+    save_stored_risk_overrides(stored)
 
 
 def parse_risk_override(payload: object) -> tuple[str, RiskPlan]:
@@ -802,15 +817,11 @@ def risk_plan(symbol: str) -> RiskPlan:
 
 
 def read_indicator_settings_file() -> dict[str, object]:
-    if not DISABLED_INDICATORS_FILE.exists():
-        return {}
-    try:
-        payload = json.loads(DISABLED_INDICATORS_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(payload, dict):
-        return {}
-    return payload
+    settings = load_stored_indicator_settings()
+    return {
+        "disabled": settings.disabled,
+        "inverted": settings.inverted,
+    }
 
 
 def names_from_settings_list(raw: object, allowed: frozenset[str]) -> frozenset[str]:
@@ -837,13 +848,10 @@ def load_inverted_indicators() -> frozenset[str]:
 
 
 def save_indicator_settings_file(disabled: frozenset[str], inverted: frozenset[str]) -> None:
-    payload = {
-        "disabled": [name for name, _group in INDICATOR_CATALOG if name in disabled],
-        "inverted": [name for name, _group in INDICATOR_CATALOG if name in inverted],
-    }
-    tmp_path = DISABLED_INDICATORS_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(DISABLED_INDICATORS_FILE)
+    save_stored_indicator_settings(
+        [name for name, _group in INDICATOR_CATALOG if name in disabled],
+        [name for name, _group in INDICATOR_CATALOG if name in inverted],
+    )
 
 
 @dataclass
@@ -950,7 +958,24 @@ def reliability_payload(
     return payload
 
 
-def compute_indicator_reliability() -> dict[str, dict[str, object]]:
+def latest_scorable_open(now_utc: datetime) -> datetime:
+    last_closed = candle_bucket_start(now_utc) - FOUR_HOURS
+    return last_closed - FOUR_HOURS * RELIABILITY_HORIZON
+
+
+def periods_cover_horizon(now_utc: datetime) -> bool:
+    latest = latest_indicator_periods(RELIABILITY_HORIZON)
+    needed = latest_scorable_open(now_utc)
+    for symbol in WATCHLIST:
+        stored = latest.get(symbol)
+        if stored is None or stored < needed:
+            return False
+    return True
+
+
+def fill_indicator_period_scores() -> None:
+    delete_other_indicator_horizons(RELIABILITY_HORIZON)
+    known = load_scored_period_keys(RELIABILITY_HORIZON)
     now_utc = datetime.now(tz=timezone.utc)
     markets = load_markets()
     candle_history: dict[str, list[Candle]] = {}
@@ -975,11 +1000,6 @@ def compute_indicator_reliability() -> dict[str, dict[str, object]]:
                 )
             except RuntimeError:
                 funding_history[symbol] = []
-    scores: dict[str, ReliabilityScore] = {}
-    for name, _group in INDICATOR_CATALOG:
-        scores[name] = ReliabilityScore(0, 0)
-    inverted_sma_score = ReliabilityScore(0, 0)
-    inverted_calendar_score = ReliabilityScore(0, 0)
     for symbol in WATCHLIST:
         asset_candles = candle_history.get(symbol)
         us100_candles = candle_history.get("US100")
@@ -996,10 +1016,14 @@ def compute_indicator_reliability() -> dict[str, dict[str, object]]:
         spy_index = candle_index_by_time(spy_candles)
         btc_index = candle_index_by_time(btc_candles)
         market = find_market(markets, symbol)
-        stop_value = stop_pct(symbol)
         last_index = len(asset_candles) - RELIABILITY_HORIZON - 1
+        if last_index < SMA_SLOW_PERIOD - 1:
+            continue
+        new_rows: list[IndicatorPeriodScore] = []
         for index in range(SMA_SLOW_PERIOD - 1, last_index + 1):
             candle = asset_candles[index]
+            if (symbol, candle.open_time) in known:
+                continue
             us100_pos = us100_index.get(candle.open_time)
             spy_pos = spy_index.get(candle.open_time)
             btc_pos = btc_index.get(candle.open_time)
@@ -1027,26 +1051,59 @@ def compute_indicator_reliability() -> dict[str, dict[str, object]]:
             for row in rows:
                 if row.name == "Объём контракта":
                     continue
-                score = scores.get(row.name)
-                if score is None:
-                    continue
-                add_reliability_sample(score, row.long_ok, row.short_ok, change_pct, stop_value)
-                if row.name == "SMA6 / SMA18":
-                    add_reliability_sample(
-                        inverted_sma_score,
-                        row.short_ok,
-                        row.long_ok,
-                        change_pct,
-                        stop_value,
+                new_rows.append(
+                    IndicatorPeriodScore(
+                        symbol=symbol,
+                        candle_open_time=candle.open_time,
+                        indicator_name=row.name,
+                        long_ok=row.long_ok,
+                        short_ok=row.short_ok,
+                        change_pct=Decimal(str(change_pct)),
+                        horizon_candles=RELIABILITY_HORIZON,
                     )
-                if row.name == "Календарь":
-                    add_reliability_sample(
-                        inverted_calendar_score,
-                        not row.long_ok,
-                        not row.short_ok,
-                        change_pct,
-                        stop_value,
-                    )
+                )
+            known.add((symbol, candle.open_time))
+        if new_rows:
+            save_indicator_period_scores(new_rows)
+        delete_indicator_period_scores_before(
+            symbol,
+            asset_candles[SMA_SLOW_PERIOD - 1].open_time,
+        )
+
+
+def aggregate_indicator_reliability() -> dict[str, dict[str, object]]:
+    scores: dict[str, ReliabilityScore] = {}
+    for name, _group in INDICATOR_CATALOG:
+        scores[name] = ReliabilityScore(0, 0)
+    inverted_sma_score = ReliabilityScore(0, 0)
+    inverted_calendar_score = ReliabilityScore(0, 0)
+    stops: dict[str, float] = {}
+    for item in load_indicator_period_scores(RELIABILITY_HORIZON):
+        score = scores.get(item.indicator_name)
+        if score is None:
+            continue
+        stop_value = stops.get(item.symbol)
+        if stop_value is None:
+            stop_value = stop_pct(item.symbol)
+            stops[item.symbol] = stop_value
+        change_pct = float(item.change_pct)
+        add_reliability_sample(score, item.long_ok, item.short_ok, change_pct, stop_value)
+        if item.indicator_name == "SMA6 / SMA18":
+            add_reliability_sample(
+                inverted_sma_score,
+                item.short_ok,
+                item.long_ok,
+                change_pct,
+                stop_value,
+            )
+        if item.indicator_name == "Календарь":
+            add_reliability_sample(
+                inverted_calendar_score,
+                not item.long_ok,
+                not item.short_ok,
+                change_pct,
+                stop_value,
+            )
     payload: dict[str, dict[str, object]] = {}
     for name, score in scores.items():
         inverted_score: ReliabilityScore | None = None
@@ -1064,75 +1121,6 @@ def reliability_has_samples(payload: dict[str, dict[str, object]]) -> bool:
         if isinstance(samples, int) and samples > 0:
             return True
     return False
-
-
-def read_reliability_disk_cache(now_utc: datetime) -> dict[str, dict[str, object]] | None:
-    if not RELIABILITY_CACHE_FILE.exists():
-        return None
-    try:
-        payload = json.loads(RELIABILITY_CACHE_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    saved_raw = payload.get("saved_at")
-    if not isinstance(saved_raw, str):
-        return None
-    try:
-        saved_at = datetime.fromisoformat(saved_raw)
-    except ValueError:
-        return None
-    if saved_at.tzinfo is None:
-        saved_at = saved_at.replace(tzinfo=timezone.utc)
-    if not cache_fresh(saved_at, RELIABILITY_TTL, now_utc):
-        return None
-    raw_scores = payload.get("scores")
-    if not isinstance(raw_scores, dict):
-        return None
-    scores: dict[str, dict[str, object]] = {}
-    for name, _group in INDICATOR_CATALOG:
-        item = raw_scores.get(name)
-        if not isinstance(item, dict):
-            return None
-        samples = item.get("reliability_samples")
-        pct = item.get("reliability_pct")
-        if not isinstance(samples, int):
-            return None
-        if pct is not None and not isinstance(pct, (int, float)):
-            return None
-        item_score: dict[str, object] = {
-            "reliability_pct": None if pct is None else float(pct),
-            "reliability_samples": samples,
-        }
-        if name in INVERTIBLE_INDICATORS:
-            inverted_samples = item.get("inverted_reliability_samples")
-            inverted_pct = item.get("inverted_reliability_pct")
-            if not isinstance(inverted_samples, int):
-                return None
-            if inverted_pct is not None and not isinstance(inverted_pct, (int, float)):
-                return None
-            item_score["inverted_reliability_pct"] = (
-                None if inverted_pct is None else float(inverted_pct)
-            )
-            item_score["inverted_reliability_samples"] = inverted_samples
-        scores[name] = item_score
-    if not reliability_has_samples(scores):
-        return None
-    return scores
-
-
-def write_reliability_disk_cache(
-    scores: dict[str, dict[str, object]],
-    saved_at: datetime,
-) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "saved_at": saved_at.isoformat(),
-        "scores": scores,
-    }
-    tmp_path = RELIABILITY_CACHE_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(RELIABILITY_CACHE_FILE)
 
 
 def remember_reliability(
@@ -1155,9 +1143,6 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
             and cache_fresh(_reliability_cache_at, RELIABILITY_TTL, now_utc)
         ):
             return dict(_reliability_cache)
-    disk_scores = read_reliability_disk_cache(now_utc)
-    if disk_scores is not None:
-        return remember_reliability(disk_scores, now_utc)
     with RELIABILITY_COMPUTE_LOCK:
         now_utc = datetime.now(tz=timezone.utc)
         with RELIABILITY_LOCK:
@@ -1166,17 +1151,26 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
                 and cache_fresh(_reliability_cache_at, RELIABILITY_TTL, now_utc)
             ):
                 return dict(_reliability_cache)
-        disk_scores = read_reliability_disk_cache(now_utc)
-        if disk_scores is not None:
-            return remember_reliability(disk_scores, now_utc)
+        run = load_indicator_score_run()
+        if (
+            run is not None
+            and run.horizon_candles == RELIABILITY_HORIZON
+            and cache_fresh(run.checked_at, RELIABILITY_TTL, now_utc)
+            and periods_cover_horizon(now_utc)
+        ):
+            return remember_reliability(aggregate_indicator_reliability(), run.checked_at)
         try:
-            computed = compute_indicator_reliability()
+            if not periods_cover_horizon(now_utc):
+                fill_indicator_period_scores()
+            computed = aggregate_indicator_reliability()
         except (RuntimeError, TimeoutError, OSError):
             return {}
         if not reliability_has_samples(computed):
             return computed
         saved_at = datetime.now(tz=timezone.utc)
-        write_reliability_disk_cache(computed, saved_at)
+        save_indicator_score_run(
+            IndicatorScoreRun(checked_at=saved_at, horizon_candles=RELIABILITY_HORIZON)
+        )
         return remember_reliability(computed, saved_at)
 
 

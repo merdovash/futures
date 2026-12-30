@@ -1,11 +1,9 @@
 import { spawn } from 'node:child_process'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { ensurePythonDriver, PYTHON, ROOT } from './python_env.mjs'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const python = process.platform === 'win32' ? 'python' : 'python3'
-const child = spawn(python, ['dashboard_server.py', ...process.argv.slice(2)], {
-  cwd: root,
+ensurePythonDriver()
+const child = spawn(PYTHON, ['dashboard_server.py', ...process.argv.slice(2)], {
+  cwd: ROOT,
   stdio: 'inherit',
   env: process.env,
 })

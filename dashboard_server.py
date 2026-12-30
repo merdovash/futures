@@ -16,6 +16,7 @@ import sys
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -42,6 +43,25 @@ from check_plan_filters import (
     watch_group_name,
 )
 from trade_ledger import ledger_payload, sync_if_connected
+from futures_db import DatabaseError
+from futures_store import (
+    FeeRecord,
+    PositionsState,
+    StoredPosition,
+    StoredTrade,
+    TradeStatsRecord,
+    as_datetime,
+    as_decimal,
+    iso_text,
+    json_number,
+    load_fee_history,
+    load_positions_state,
+    load_trade_stats as load_trade_stats_row,
+    save_fee_history,
+    save_positions_state,
+    save_trade_stats as save_trade_stats_row,
+)
+from migrate_db import migrate
 from portal_auth import (
     PortalAuthError,
     auth_me_payload,
@@ -56,6 +76,7 @@ from walt_mcp import (
     finish_oauth,
     live_positions_snapshot,
     load_tokens,
+    normalize_auto_close,
     preview_close,
     preview_open,
     start_oauth,
@@ -81,9 +102,6 @@ PWA_CONTENT_TYPES: dict[str, str] = {
     "/icon-maskable-512.png": "image/png",
     "/favicon.ico": "image/png",
 }
-POSITIONS_FILE = ROOT / "cache" / "agent_positions.json"
-TRADE_STATS_FILE = ROOT / "cache" / "agent_trade_stats.json"
-FEE_FILE = ROOT / "platform_fee.json"
 POSITION_SIDES = frozenset({"long", "short"})
 PUBLIC_GET_PATHS = frozenset(
     {
@@ -214,6 +232,8 @@ def as_text(value: object) -> str:
 def as_optional_number(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
+    if isinstance(value, Decimal):
+        return float(value)
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str) and value != "":
@@ -224,7 +244,28 @@ def as_optional_number(value: object) -> float | None:
     return None
 
 
-def position_from_payload(item: object) -> dict[str, object] | None:
+def nested_close_fields(auto_close: dict[str, object], key: str) -> dict[str, object]:
+    raw = auto_close.get(key)
+    if not isinstance(raw, dict):
+        return {}
+    result: dict[str, object] = {}
+    for field, value in raw.items():
+        if isinstance(field, str):
+            result[field] = value
+    return result
+
+
+def as_optional_int(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def stored_position_from_payload(item: object) -> StoredPosition | None:
     if not isinstance(item, dict):
         return None
     symbol_raw = item.get("symbol")
@@ -236,25 +277,109 @@ def position_from_payload(item: object) -> dict[str, object] | None:
     contract_id = item.get("contract_id")
     if isinstance(contract_id, bool) or not isinstance(contract_id, int):
         return None
-    auto_close = item.get("auto_close")
-    auto_close_payload: object
-    if auto_close is None or isinstance(auto_close, dict):
-        auto_close_payload = auto_close
-    else:
-        auto_close_payload = None
+    auto_close = normalize_auto_close(item.get("auto_close"))
+    take: dict[str, object] = {}
+    stop: dict[str, object] = {}
+    take_price = None
+    stop_price = None
+    if auto_close is not None:
+        take_price = as_decimal(auto_close.get("take_profit_price"))
+        stop_price = as_decimal(auto_close.get("stop_loss_price"))
+        take = nested_close_fields(auto_close, "take_profit")
+        stop = nested_close_fields(auto_close, "stop_loss")
+    take_trigger = as_decimal(take.get("trigger_price_quote"))
+    stop_trigger = as_decimal(stop.get("trigger_price_quote"))
+    return StoredPosition(
+        symbol=symbol_raw.upper(),
+        contract_id=contract_id,
+        side=side_raw,
+        status=as_text(item.get("status")) or "open",
+        leverage=as_decimal(item.get("leverage")),
+        value_base=as_decimal(item.get("value_base")),
+        margin_quote=as_decimal(item.get("margin_quote")),
+        avg_entry_price=as_decimal(item.get("avg_entry_price")),
+        liquidation_price=as_decimal(item.get("liquidation_price")),
+        funding_paid_quote=as_decimal(item.get("funding_paid_quote")),
+        auto_close_take_profit_price=take_price,
+        auto_close_stop_loss_price=stop_price,
+        auto_close_tp_price_quote=as_decimal(take.get("price_quote")),
+        auto_close_tp_trigger_price_quote=take_trigger if take_trigger is not None else take_price,
+        auto_close_tp_valid_to=as_datetime(take.get("valid_to")),
+        auto_close_tp_order_type=as_text(take.get("order_type")),
+        auto_close_sl_price_quote=as_decimal(stop.get("price_quote")),
+        auto_close_sl_trigger_price_quote=stop_trigger if stop_trigger is not None else stop_price,
+        auto_close_sl_valid_to=as_datetime(stop.get("valid_to")),
+        auto_close_sl_order_type=as_text(stop.get("order_type")),
+    )
+
+
+def close_leg_payload(
+    price_quote: Decimal | None,
+    trigger_price_quote: Decimal | None,
+    valid_to: datetime | None,
+    order_type: str,
+) -> dict[str, object] | None:
+    if (
+        price_quote is None
+        and trigger_price_quote is None
+        and valid_to is None
+        and order_type == ""
+    ):
+        return None
     return {
-        "symbol": symbol_raw.upper(),
-        "contract_id": contract_id,
-        "side": side_raw,
-        "status": as_text(item.get("status")) or "open",
-        "leverage": as_optional_number(item.get("leverage")),
-        "value_base": as_text(item.get("value_base")),
-        "margin_quote": as_text(item.get("margin_quote")),
-        "avg_entry_price": as_text(item.get("avg_entry_price")),
-        "liquidation_price": as_text(item.get("liquidation_price")),
-        "funding_paid_quote": as_text(item.get("funding_paid_quote")),
-        "auto_close": auto_close_payload,
+        "price_quote": json_number(price_quote),
+        "trigger_price_quote": json_number(trigger_price_quote),
+        "valid_to": iso_text(valid_to) or None,
+        "order_type": order_type,
     }
+
+
+def position_payload(position: StoredPosition) -> dict[str, object]:
+    take = close_leg_payload(
+        position.auto_close_tp_price_quote,
+        position.auto_close_tp_trigger_price_quote,
+        position.auto_close_tp_valid_to,
+        position.auto_close_tp_order_type,
+    )
+    stop = close_leg_payload(
+        position.auto_close_sl_price_quote,
+        position.auto_close_sl_trigger_price_quote,
+        position.auto_close_sl_valid_to,
+        position.auto_close_sl_order_type,
+    )
+    auto_close: dict[str, object] | None = None
+    if (
+        position.auto_close_take_profit_price is not None
+        or position.auto_close_stop_loss_price is not None
+        or take is not None
+        or stop is not None
+    ):
+        auto_close = {
+            "take_profit_price": json_number(position.auto_close_take_profit_price),
+            "stop_loss_price": json_number(position.auto_close_stop_loss_price),
+            "take_profit": take,
+            "stop_loss": stop,
+        }
+    return {
+        "symbol": position.symbol,
+        "contract_id": position.contract_id,
+        "side": position.side,
+        "status": position.status,
+        "leverage": json_number(position.leverage),
+        "value_base": json_number(position.value_base),
+        "margin_quote": json_number(position.margin_quote),
+        "avg_entry_price": json_number(position.avg_entry_price),
+        "liquidation_price": json_number(position.liquidation_price),
+        "funding_paid_quote": json_number(position.funding_paid_quote),
+        "auto_close": auto_close,
+    }
+
+
+def position_from_payload(item: object) -> dict[str, object] | None:
+    stored = stored_position_from_payload(item)
+    if stored is None:
+        return None
+    return position_payload(stored)
 
 
 def parse_msk_stamp(text: str) -> datetime | None:
@@ -267,49 +392,20 @@ def parse_msk_stamp(text: str) -> datetime | None:
     return None
 
 
-def positions_stamp_unix(payload: dict[str, object]) -> int | None:
-    unix_raw = payload.get("updated_at_unix")
-    if isinstance(unix_raw, bool):
-        unix_raw = None
-    if isinstance(unix_raw, int):
-        return unix_raw
-    if isinstance(unix_raw, float):
-        return int(unix_raw)
-    updated = payload.get("updated_at_msk")
-    if not isinstance(updated, str) or updated == "":
+def unix_seconds(value: datetime | None) -> int | None:
+    if value is None:
         return None
-    parsed = parse_msk_stamp(updated)
-    if parsed is None:
-        return None
-    return int(parsed.timestamp())
+    return int(value.timestamp())
 
 
 def load_agent_positions() -> dict[str, object]:
-    empty: dict[str, object] = {
-        "updated_at_msk": "",
-        "updated_at_unix": None,
-        "positions": [],
-    }
-    if not POSITIONS_FILE.exists():
-        return empty
-    try:
-        payload = json.loads(POSITIONS_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return empty
-    if not isinstance(payload, dict):
-        return empty
-    raw_positions = payload.get("positions")
+    state = load_positions_state()
     positions: list[dict[str, object]] = []
-    if isinstance(raw_positions, list):
-        for item in raw_positions:
-            position = position_from_payload(item)
-            if position is not None:
-                positions.append(position)
-    updated = payload.get("updated_at_msk")
-    updated_text = updated if isinstance(updated, str) else ""
+    for item in state.positions:
+        positions.append(position_payload(item))
     return {
-        "updated_at_msk": updated_text,
-        "updated_at_unix": positions_stamp_unix(payload),
+        "updated_at": iso_text(state.updated_at),
+        "updated_at_unix": unix_seconds(state.updated_at),
         "positions": positions,
     }
 
@@ -334,22 +430,26 @@ def save_agent_positions(payload: object) -> dict[str, object]:
     raw_positions = payload.get("positions")
     if not isinstance(raw_positions, list):
         raise RuntimeError("Поле positions должно быть списком.")
-    positions: list[dict[str, object]] = []
+    positions: list[StoredPosition] = []
+    payload_positions: list[dict[str, object]] = []
     for item in raw_positions:
-        position = position_from_payload(item)
+        position = stored_position_from_payload(item)
         if position is None:
             raise RuntimeError("В списке есть позиция без symbol, side или contract_id.")
         positions.append(position)
-    now_msk = datetime.now(tz=timezone.utc).astimezone(MSK)
+        payload_positions.append(position_payload(position))
+    now_utc = datetime.now(tz=timezone.utc)
     snapshot = {
-        "updated_at_msk": now_msk.strftime("%Y-%m-%d %H:%M:%S"),
-        "updated_at_unix": int(now_msk.timestamp()),
-        "positions": positions,
+        "updated_at": iso_text(now_utc),
+        "updated_at_unix": int(now_utc.timestamp()),
+        "positions": payload_positions,
     }
-    POSITIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = POSITIONS_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(POSITIONS_FILE)
+    save_positions_state(
+        PositionsState(
+            updated_at=now_utc,
+            positions=positions,
+        )
+    )
     return snapshot
 
 
@@ -411,7 +511,7 @@ def position_with_pnl(
 
 def empty_trade_stats() -> dict[str, object]:
     return {
-        "updated_at_msk": "",
+        "updated_at": "",
         "period": {},
         "currency": "USDT",
         "totals": {},
@@ -437,33 +537,48 @@ def trade_from_payload(item: object) -> dict[str, object] | None:
     }
 
 
-def load_trade_stats() -> dict[str, object]:
-    if not TRADE_STATS_FILE.exists():
-        return empty_trade_stats()
-    try:
-        payload = json.loads(TRADE_STATS_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return empty_trade_stats()
-    if not isinstance(payload, dict):
-        return empty_trade_stats()
-    period = payload.get("period")
-    totals = payload.get("totals")
-    raw_trades = payload.get("trades")
-    trades: list[dict[str, object]] = []
-    if isinstance(raw_trades, list):
-        for item in raw_trades:
-            trade = trade_from_payload(item)
-            if trade is not None:
-                trades.append(trade)
-    updated = payload.get("updated_at_msk")
-    currency = payload.get("currency")
+def trade_payload(trade: StoredTrade) -> dict[str, object]:
     return {
-        "updated_at_msk": updated if isinstance(updated, str) else "",
-        "period": period if isinstance(period, dict) else {},
-        "currency": currency if isinstance(currency, str) and currency != "" else "USDT",
-        "totals": totals if isinstance(totals, dict) else {},
+        "ticker": trade.ticker,
+        "side": trade.side,
+        "closed_by": trade.closed_by,
+        "closed_at": iso_text(trade.closed_at),
+        "result_before_fee": json_number(trade.result_before_fee),
+        "close_fee": json_number(trade.close_fee),
+        "result_after_close_fee": json_number(trade.result_after_close_fee),
+    }
+
+
+def trade_stats_from_record(record: TradeStatsRecord) -> dict[str, object]:
+    if record.updated_at is None:
+        return empty_trade_stats()
+    trades: list[dict[str, object]] = []
+    for trade in record.trades:
+        trades.append(trade_payload(trade))
+    return {
+        "updated_at": iso_text(record.updated_at),
+        "period": {
+            "from": iso_text(record.period_from),
+            "to": iso_text(record.period_to),
+            "requested_days": record.period_requested_days,
+        },
+        "currency": record.currency,
+        "totals": {
+            "closed_trades": record.closed_trades,
+            "in_profit_after_close_fee": record.in_profit_after_close_fee,
+            "at_loss_after_close_fee": record.at_loss_after_close_fee,
+            "result_before_fees": json_number(record.result_before_fees),
+            "fees": json_number(record.fees),
+            "result_after_fees": json_number(record.result_after_fees),
+            "funding": json_number(record.funding),
+            "result_after_fees_and_funding": json_number(record.result_after_fees_and_funding),
+        },
         "trades": trades,
     }
+
+
+def load_trade_stats() -> dict[str, object]:
+    return trade_stats_from_record(load_trade_stats_row())
 
 
 def parse_when(value: str) -> datetime | None:
@@ -492,7 +607,7 @@ def default_fee_history() -> list[dict[str, object]]:
         {
             "fee_percent": DEFAULT_FEE_PERCENT,
             "effective_from": DEFAULT_FEE_FROM,
-            "saved_at_msk": "2026-09-29 00:00",
+            "saved_at": "2026-09-28T21:00:00Z",
         }
     ]
 
@@ -509,7 +624,7 @@ def fee_record_from_payload(item: object) -> dict[str, object] | None:
     return {
         "fee_percent": fee,
         "effective_from": effective_from,
-        "saved_at_msk": as_text(item.get("saved_at_msk")),
+        "saved_at": as_text(item.get("saved_at")),
     }
 
 
@@ -533,33 +648,38 @@ def fee_settings_payload(history: list[dict[str, object]]) -> dict[str, object]:
     }
 
 
+def fee_records_from_history(history: list[dict[str, object]]) -> list[FeeRecord]:
+    records: list[FeeRecord] = []
+    for item in history:
+        fee = as_optional_number(item.get("fee_percent"))
+        effective_from = as_datetime(item.get("effective_from"))
+        if fee is None or effective_from is None:
+            continue
+        records.append(
+            FeeRecord(
+                fee_percent=as_decimal(fee),
+                effective_from=effective_from,
+                saved_at=as_datetime(item.get("saved_at")) or effective_from,
+            )
+        )
+    return records
+
+
 def load_fee_settings() -> dict[str, object]:
-    history = default_fee_history()
-    if FEE_FILE.exists():
-        try:
-            payload = json.loads(FEE_FILE.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            payload = None
-        if isinstance(payload, dict):
-            raw_history = payload.get("history")
-            loaded: list[dict[str, object]] = []
-            if isinstance(raw_history, list):
-                for item in raw_history:
-                    record = fee_record_from_payload(item)
-                    if record is not None:
-                        loaded.append(record)
-            if loaded:
-                history = loaded
-    snapshot = fee_settings_payload(history)
-    if not FEE_FILE.exists():
-        save_fee_file(snapshot)
-    return snapshot
-
-
-def save_fee_file(snapshot: dict[str, object]) -> None:
-    tmp_path = FEE_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(FEE_FILE)
+    loaded = load_fee_history()
+    history: list[dict[str, object]] = []
+    for record in loaded:
+        history.append(
+            {
+                "fee_percent": float(record.fee_percent),
+                "effective_from": iso_text(record.effective_from),
+                "saved_at": iso_text(record.saved_at),
+            }
+        )
+    if not history:
+        history = default_fee_history()
+        save_fee_history(fee_records_from_history(history))
+    return fee_settings_payload(history)
 
 
 def fee_at(when: datetime, history: list[dict[str, object]]) -> float | None:
@@ -603,11 +723,11 @@ def save_fee_percent(payload: object) -> dict[str, object]:
         {
             "fee_percent": fee,
             "effective_from": now.isoformat(timespec="seconds"),
-            "saved_at_msk": now.strftime("%Y-%m-%d %H:%M"),
+            "saved_at": iso_text(now),
         }
     )
     snapshot = fee_settings_payload(history)
-    save_fee_file(snapshot)
+    save_fee_history(fee_records_from_history(history))
     return snapshot
 
 
@@ -671,19 +791,39 @@ def save_trade_stats(payload: object) -> dict[str, object]:
             raise RuntimeError("В списке сделок есть запись без ticker.")
         trades.append(trade)
     period = payload.get("period")
+    period_data = period if isinstance(period, dict) else {}
     currency = payload.get("currency")
-    snapshot = {
-        "updated_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
-        "period": period if isinstance(period, dict) else {},
-        "currency": currency if isinstance(currency, str) and currency != "" else "USDT",
-        "totals": totals,
-        "trades": trades,
-    }
-    TRADE_STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = TRADE_STATS_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_path.replace(TRADE_STATS_FILE)
-    return snapshot
+    stored_trades: list[StoredTrade] = []
+    for trade in trades:
+        stored_trades.append(
+            StoredTrade(
+                ticker=as_text(trade.get("ticker")),
+                side=as_text(trade.get("side")),
+                closed_by=as_text(trade.get("closed_by")),
+                closed_at=as_datetime(trade.get("closed_at")),
+                result_before_fee=as_decimal(trade.get("result_before_fee")),
+                close_fee=as_decimal(trade.get("close_fee")),
+                result_after_close_fee=as_decimal(trade.get("result_after_close_fee")),
+            )
+        )
+    record = TradeStatsRecord(
+        updated_at=datetime.now(tz=timezone.utc),
+        currency=currency if isinstance(currency, str) and currency != "" else "USDT",
+        period_requested_days=as_optional_int(period_data.get("requested_days")),
+        period_from=as_datetime(period_data.get("from")),
+        period_to=as_datetime(period_data.get("to")),
+        closed_trades=as_optional_int(totals.get("closed_trades")),
+        in_profit_after_close_fee=as_optional_int(totals.get("in_profit_after_close_fee")),
+        at_loss_after_close_fee=as_optional_int(totals.get("at_loss_after_close_fee")),
+        result_before_fees=as_decimal(totals.get("result_before_fees")),
+        fees=as_decimal(totals.get("fees")),
+        result_after_fees=as_decimal(totals.get("result_after_fees")),
+        funding=as_decimal(totals.get("funding")),
+        result_after_fees_and_funding=as_decimal(totals.get("result_after_fees_and_funding")),
+        trades=stored_trades,
+    )
+    save_trade_stats_row(record)
+    return trade_stats_from_record(record)
 
 
 def remember_positions_refresh(moment: datetime) -> None:
@@ -855,7 +995,7 @@ def watchlist_payload() -> dict[str, object]:
         "checked_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
         "items": items,
         "selected": selected,
-        "positions_updated_at_msk": positions_snapshot.get("updated_at_msk"),
+        "positions_updated_at": positions_snapshot.get("updated_at"),
     }
 
 
@@ -1333,6 +1473,12 @@ def parse_listen_args(argv: list[str]) -> tuple[str, int, bool]:
 
 
 def main() -> int:
+    load_env_file()
+    try:
+        migrate()
+    except (DatabaseError, OSError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
     host, port, enable_https = parse_listen_args(sys.argv[1:])
     lan_ip = lan_address()
     threading.Thread(target=load_indicator_reliability, daemon=True).start()

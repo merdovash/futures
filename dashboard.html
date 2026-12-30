@@ -2669,8 +2669,8 @@
         commissionMetricHtml(position),
       ].join("");
       positionCardMetaEl.innerHTML = [
-        positionMetaRow("Размер", position.value_base || "нет", "size"),
-        positionMetaRow("Маржа", position.margin_quote ? `${position.margin_quote} USDT` : "нет", "margin"),
+        positionMetaRow("Размер", position.value_base === null || position.value_base === undefined || position.value_base === "" ? "нет" : position.value_base, "size"),
+        positionMetaRow("Маржа", position.margin_quote === null || position.margin_quote === undefined || position.margin_quote === "" ? "нет" : `${position.margin_quote} USDT`, "margin"),
         positionMetaRow("Ликвидация", fmt(position.liquidation_price, 5), "liquidation"),
         positionMetaRow("Фандинг", position.funding_paid_quote || "нет", "funding"),
         positionMetaRow("Тейк", levelText(position, levels.takeProfit), levels.takeProfit ? "takeProfit" : ""),
@@ -3326,14 +3326,18 @@
       }
       feeLedgerRowsEl.innerHTML = rows.map((row) => {
         const sideText = row.side === "short" ? "шорт" : "лонг";
-        const matchClass = row.matched === "совпало" ? "ok" : row.matched === "расхождение" ? "no" : "";
+        const matchClass = row.matched === true ? "ok" : row.matched === false ? "no" : "";
+        const matchedText = row.matched === true ? "совпало" : row.matched === false ? "расхождение" : "ждёт факт";
+        const movementText = row.actual_fee === null || row.actual_fee === undefined || row.actual_fee === ""
+          ? "нет движения"
+          : Number(row.actual_fee) > 0 ? "списание" : Number(row.actual_fee) < 0 ? "пополнение" : "нет движения";
         return `<div class="fee-row">
           <b>${row.symbol}</b>
           <span>${categoryText(row.category)}</span>
           <span class="${row.side === "short" ? "short" : "long"}">${sideText}</span>
           <span>расчёт ${row.expected_fee}</span>
-          <span>${row.movement} ${row.actual_fee || "н/д"}</span>
-          <span class="${matchClass}">${row.matched}</span>
+          <span>${movementText} ${row.actual_fee === null || row.actual_fee === undefined || row.actual_fee === "" ? "н/д" : row.actual_fee}</span>
+          <span class="${matchClass}">${matchedText}</span>
         </div>`;
       }).join("");
     }
@@ -3752,7 +3756,7 @@
       const currency = payload.currency || "USDT";
       const totals = payload.totals || {};
       const period = payload.period || {};
-      if (!payload.updated_at_msk) {
+      if (!payload.updated_at) {
         opsPeriodEl.textContent = "Статистика ещё не собрана.";
         opsTotalsEl.innerHTML = "";
         opsTradesEl.innerHTML = "";
@@ -3762,7 +3766,7 @@
       const trades = tradesForView();
       if (viewMode === "all-stats") {
         opsTitleEl.textContent = "Статистика операций: все активы";
-        opsPeriodEl.textContent = `Период ${days} дн.: ${period.from || "н/д"} — ${period.to || "н/д"}. Снимок ${payload.updated_at_msk} МСК.`;
+        opsPeriodEl.textContent = `Период ${days} дн.: ${feeWhenText(period.from)} — ${feeWhenText(period.to)}. Снимок ${feeWhenText(payload.updated_at)}.`;
         const outcome = totals.result_after_fees_and_funding;
         const fundingUnknown = totals.funding === null || totals.funding === undefined;
         opsTotalsEl.innerHTML = `
@@ -3776,7 +3780,7 @@
         `;
       } else {
         opsTitleEl.textContent = `Статистика операций: ${currentSymbol}`;
-        opsPeriodEl.textContent = `Период ${days} дн.: ${period.from || "н/д"} — ${period.to || "н/д"}. Снимок ${payload.updated_at_msk} МСК. По активу показаны закрытые сделки из списка Walt.`;
+        opsPeriodEl.textContent = `Период ${days} дн.: ${feeWhenText(period.from)} — ${feeWhenText(period.to)}. Снимок ${feeWhenText(payload.updated_at)}. По активу показаны закрытые сделки из списка Walt.`;
         const profitCount = trades.filter((trade) => Number(trade.result_after_close_fee) > 0).length;
         const lossCount = trades.filter((trade) => Number(trade.result_after_close_fee) < 0).length;
         const before = trades.reduce((sum, trade) => sum + (Number(trade.result_before_fee) || 0), 0);

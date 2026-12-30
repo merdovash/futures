@@ -1,26 +1,29 @@
-"""Локальная база сделок Walt и сверка комиссии.
+"""База сделок Walt и сверка комиссии.
 
-Каждый ордер дублируется в SQLite. Комиссия считается сразу по ставке
+Каждый ордер дублируется в PostgreSQL portal. Комиссия считается сразу по ставке
 на дату ордера и сверяется с фактическим списанием или пополнением.
 """
 
 from __future__ import annotations
 
-import json
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from pathlib import Path
+from decimal import Decimal, ROUND_HALF_UP
 
+from futures_store import (
+    OrderRecord,
+    as_datetime,
+    as_decimal,
+    iso_text,
+    json_number,
+    list_orders,
+    load_fee_history,
+    save_order,
+)
 from walt_mcp import WaltMcpError, as_optional_int, as_text, call_tool, json_list, json_object, load_tokens
 
 
-ROOT = Path(__file__).resolve().parent
-CACHE_DIR = ROOT / "cache"
-DB_FILE = CACHE_DIR / "trades.sqlite"
-FEE_FILE = ROOT / "platform_fee.json"
 MSK = timezone(timedelta(hours=3))
 FEE_TOLERANCE = Decimal("0.00001")
 PAGE_LIMIT = 20
@@ -34,7 +37,6 @@ class FeeCheck:
     expected_fee: Decimal
     actual_fee: Decimal | None
     fee_delta: Decimal | None
-    movement: str
     matched: bool | None
 
 
@@ -47,116 +49,29 @@ class LedgerRow:
     side: str
     category: str
     status: str
-    leverage: str
-    filled_at: str
-    filled_price: str
-    filled_quote: str
-    margin_quote: str
-    margin_returned: str
-    pnl_quote: str
-    fee_percent: str
-    expected_fee: str
-    actual_fee: str
-    fee_delta: str
-    movement: str
-    matched: str
-    synced_at: str
-
-
-def as_decimal(value: object) -> Decimal | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, Decimal):
-        return value
-    if isinstance(value, int):
-        return Decimal(value)
-    if isinstance(value, float):
-        return Decimal(str(value))
-    if isinstance(value, str) and value != "":
-        try:
-            return Decimal(value.replace(",", "."))
-        except InvalidOperation:
-            return None
-    return None
-
-
-def money_text(value: Decimal | None) -> str:
-    if value is None:
-        return ""
-    return format(value.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP), "f")
-
-
-def connect() -> sqlite3.Connection:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_FILE)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
-def ensure_schema(connection: sqlite3.Connection) -> None:
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS orders (
-            order_id TEXT PRIMARY KEY,
-            position_id TEXT NOT NULL,
-            contract_id INTEGER NOT NULL,
-            symbol TEXT NOT NULL,
-            side TEXT NOT NULL,
-            category TEXT NOT NULL,
-            status TEXT NOT NULL,
-            leverage TEXT NOT NULL,
-            filled_at TEXT NOT NULL,
-            filled_price TEXT NOT NULL,
-            filled_quote TEXT NOT NULL,
-            margin_quote TEXT NOT NULL,
-            margin_returned TEXT NOT NULL,
-            pnl_quote TEXT NOT NULL,
-            fee_percent TEXT NOT NULL,
-            expected_fee TEXT NOT NULL,
-            actual_fee TEXT NOT NULL,
-            fee_delta TEXT NOT NULL,
-            movement TEXT NOT NULL,
-            matched TEXT NOT NULL,
-            synced_at TEXT NOT NULL
-        )
-        """
-    )
-    connection.commit()
-
-
-def parse_when(value: str) -> datetime | None:
-    text = value.strip()
-    if text == "":
-        return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=MSK)
-    return parsed
+    leverage: Decimal | None
+    filled_at: datetime | None
+    filled_price: Decimal | None
+    filled_quote: Decimal | None
+    margin_quote: Decimal | None
+    margin_returned: Decimal | None
+    pnl_quote: Decimal | None
+    fee_percent: Decimal
+    expected_fee: Decimal
+    actual_fee: Decimal | None
+    fee_delta: Decimal | None
+    matched: bool | None
+    synced_at: datetime
 
 
 def fee_history() -> list[tuple[datetime, Decimal]]:
     history: list[tuple[datetime, Decimal]] = []
-    if FEE_FILE.exists():
-        try:
-            payload = json.loads(FEE_FILE.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            payload = None
-        if isinstance(payload, dict):
-            raw_history = payload.get("history")
-            if isinstance(raw_history, list):
-                for item in raw_history:
-                    if not isinstance(item, dict):
-                        continue
-                    fee = as_decimal(item.get("fee_percent"))
-                    start = parse_when(as_text(item.get("effective_from")))
-                    if fee is None or start is None:
-                        continue
-                    history.append((start, fee))
+    for record in load_fee_history():
+        fee = as_decimal(record.fee_percent)
+        start = record.effective_from
+        if fee is None or start is None:
+            continue
+        history.append((start, fee))
     if not history:
         history.append((datetime(2026, 9, 29, tzinfo=MSK), Decimal("0.07")))
     history.sort(key=lambda item: item[0])
@@ -178,19 +93,13 @@ def check_fee(notional: Decimal, when: datetime, actual: Decimal | None) -> FeeC
         rounding=ROUND_HALF_UP,
     )
     if actual is None:
-        return FeeCheck(percent, expected, None, None, "нет движения", None)
+        return FeeCheck(percent, expected, None, None, None)
     delta = actual - expected
-    if actual > 0:
-        movement = "списание"
-    elif actual < 0:
-        movement = "пополнение"
-    else:
-        movement = "нет движения"
     matched = abs(delta) <= FEE_TOLERANCE
-    return FeeCheck(percent, expected, actual, delta, movement, matched)
+    return FeeCheck(percent, expected, actual, delta, matched)
 
 
-def row_from_order(item: object, synced_at: str) -> LedgerRow | None:
+def row_from_order(item: object, synced_at: datetime) -> LedgerRow | None:
     data = json_object(item)
     order_id = as_text(data.get("order_id"))
     symbol = as_text(data.get("contract_base_asset")).upper()
@@ -198,11 +107,11 @@ def row_from_order(item: object, synced_at: str) -> LedgerRow | None:
     if order_id == "" or symbol == "" or contract_id is None:
         return None
     position = json_object(data.get("position"))
-    filled_at = as_text(data.get("filled_at")) or as_text(data.get("created_at"))
-    when = parse_when(filled_at) or datetime.now(tz=timezone.utc)
+    filled_at = as_datetime(data.get("filled_at")) or as_datetime(data.get("created_at"))
+    when = filled_at or datetime.now(tz=timezone.utc)
     notional = as_decimal(data.get("filled_quote_amount"))
+    price = as_decimal(data.get("filled_price"))
     if notional is None:
-        price = as_decimal(data.get("filled_price"))
         size = as_decimal(data.get("filled_base_amount"))
         if price is not None and size is not None:
             notional = price * size
@@ -212,13 +121,9 @@ def row_from_order(item: object, synced_at: str) -> LedgerRow | None:
     if actual is None:
         actual = as_decimal(data.get("total_fee"))
     check = check_fee(notional, when, actual)
-    matched = ""
-    if check.matched is True:
-        matched = "совпало"
-    elif check.matched is False:
-        matched = "расхождение"
-    else:
-        matched = "ждёт факт"
+    pnl = as_decimal(data.get("pnl_quote_charged"))
+    if pnl is None:
+        pnl = as_decimal(data.get("pnl_quote"))
     return LedgerRow(
         order_id=order_id,
         position_id=as_text(position.get("id")),
@@ -227,77 +132,46 @@ def row_from_order(item: object, synced_at: str) -> LedgerRow | None:
         side=as_text(data.get("side")),
         category=as_text(data.get("category")),
         status=as_text(data.get("status")),
-        leverage=as_text(data.get("leverage")),
+        leverage=as_decimal(data.get("leverage")),
         filled_at=filled_at,
-        filled_price=as_text(data.get("filled_price")),
-        filled_quote=money_text(notional),
-        margin_quote=as_text(data.get("accounting_quote_amount")),
-        margin_returned=as_text(data.get("margin_returned_amount")),
-        pnl_quote=as_text(data.get("pnl_quote_charged")) or as_text(data.get("pnl_quote")),
-        fee_percent=format(check.fee_percent, "f"),
-        expected_fee=money_text(check.expected_fee),
-        actual_fee=money_text(check.actual_fee),
-        fee_delta=money_text(check.fee_delta),
-        movement=check.movement,
-        matched=matched,
+        filled_price=price,
+        filled_quote=notional,
+        margin_quote=as_decimal(data.get("accounting_quote_amount")),
+        margin_returned=as_decimal(data.get("margin_returned_amount")),
+        pnl_quote=pnl,
+        fee_percent=check.fee_percent,
+        expected_fee=check.expected_fee,
+        actual_fee=check.actual_fee,
+        fee_delta=check.fee_delta,
+        matched=check.matched,
         synced_at=synced_at,
     )
 
 
-def save_row(connection: sqlite3.Connection, row: LedgerRow) -> None:
-    connection.execute(
-        """
-        INSERT INTO orders (
-            order_id, position_id, contract_id, symbol, side, category, status,
-            leverage, filled_at, filled_price, filled_quote, margin_quote,
-            margin_returned, pnl_quote, fee_percent, expected_fee, actual_fee,
-            fee_delta, movement, matched, synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(order_id) DO UPDATE SET
-            position_id=excluded.position_id,
-            contract_id=excluded.contract_id,
-            symbol=excluded.symbol,
-            side=excluded.side,
-            category=excluded.category,
-            status=excluded.status,
-            leverage=excluded.leverage,
-            filled_at=excluded.filled_at,
-            filled_price=excluded.filled_price,
-            filled_quote=excluded.filled_quote,
-            margin_quote=excluded.margin_quote,
-            margin_returned=excluded.margin_returned,
-            pnl_quote=excluded.pnl_quote,
-            fee_percent=excluded.fee_percent,
-            expected_fee=excluded.expected_fee,
-            actual_fee=excluded.actual_fee,
-            fee_delta=excluded.fee_delta,
-            movement=excluded.movement,
-            matched=excluded.matched,
-            synced_at=excluded.synced_at
-        """,
-        (
-            row.order_id,
-            row.position_id,
-            row.contract_id,
-            row.symbol,
-            row.side,
-            row.category,
-            row.status,
-            row.leverage,
-            row.filled_at,
-            row.filled_price,
-            row.filled_quote,
-            row.margin_quote,
-            row.margin_returned,
-            row.pnl_quote,
-            row.fee_percent,
-            row.expected_fee,
-            row.actual_fee,
-            row.fee_delta,
-            row.movement,
-            row.matched,
-            row.synced_at,
-        ),
+def save_row(row: LedgerRow) -> None:
+    save_order(
+        OrderRecord(
+            order_id=row.order_id,
+            position_id=row.position_id,
+            contract_id=row.contract_id,
+            symbol=row.symbol,
+            side=row.side,
+            category=row.category,
+            status=row.status,
+            leverage=row.leverage,
+            filled_at=row.filled_at,
+            filled_price=row.filled_price,
+            filled_quote=row.filled_quote,
+            margin_quote=row.margin_quote,
+            margin_returned=row.margin_returned,
+            pnl_quote=row.pnl_quote,
+            fee_percent=row.fee_percent,
+            expected_fee=row.expected_fee,
+            actual_fee=row.actual_fee,
+            fee_delta=row.fee_delta,
+            matched=row.matched,
+            synced_at=row.synced_at,
+        )
     )
 
 
@@ -321,66 +195,45 @@ def fetch_all_orders() -> list[object]:
 def sync_orders() -> int:
     if load_tokens() is None:
         return 0
-    synced_at = datetime.now(tz=timezone.utc).astimezone(MSK).strftime("%Y-%m-%d %H:%M")
+    synced_at = datetime.now(tz=timezone.utc)
     rows: list[LedgerRow] = []
     for item in fetch_all_orders():
         row = row_from_order(item, synced_at)
         if row is not None:
             rows.append(row)
     with DB_LOCK:
-        connection = connect()
-        try:
-            ensure_schema(connection)
-            for row in rows:
-                save_row(connection, row)
-            connection.commit()
-        finally:
-            connection.close()
+        for row in rows:
+            save_row(row)
     return len(rows)
 
 
-def row_payload(row: sqlite3.Row) -> dict[str, object]:
+def row_payload(row: OrderRecord) -> dict[str, object]:
     return {
-        "order_id": row["order_id"],
-        "position_id": row["position_id"],
-        "symbol": row["symbol"],
-        "side": row["side"],
-        "category": row["category"],
-        "status": row["status"],
-        "leverage": row["leverage"],
-        "filled_at": row["filled_at"],
-        "filled_price": row["filled_price"],
-        "filled_quote": row["filled_quote"],
-        "margin_quote": row["margin_quote"],
-        "margin_returned": row["margin_returned"],
-        "pnl_quote": row["pnl_quote"],
-        "fee_percent": row["fee_percent"],
-        "expected_fee": row["expected_fee"],
-        "actual_fee": row["actual_fee"],
-        "fee_delta": row["fee_delta"],
-        "movement": row["movement"],
-        "matched": row["matched"],
-        "synced_at": row["synced_at"],
+        "order_id": row.order_id,
+        "position_id": row.position_id,
+        "symbol": row.symbol,
+        "side": row.side,
+        "category": row.category,
+        "status": row.status,
+        "leverage": json_number(row.leverage),
+        "filled_at": iso_text(row.filled_at),
+        "filled_price": json_number(row.filled_price),
+        "filled_quote": json_number(row.filled_quote),
+        "margin_quote": json_number(row.margin_quote),
+        "margin_returned": json_number(row.margin_returned),
+        "pnl_quote": json_number(row.pnl_quote),
+        "fee_percent": json_number(row.fee_percent),
+        "expected_fee": json_number(row.expected_fee),
+        "actual_fee": json_number(row.actual_fee),
+        "fee_delta": json_number(row.fee_delta),
+        "matched": row.matched,
+        "synced_at": iso_text(row.synced_at),
     }
 
 
 def ledger_payload(symbol: str) -> dict[str, object]:
     with DB_LOCK:
-        connection = connect()
-        try:
-            ensure_schema(connection)
-            if symbol == "":
-                cursor = connection.execute(
-                    "SELECT * FROM orders ORDER BY filled_at DESC"
-                )
-            else:
-                cursor = connection.execute(
-                    "SELECT * FROM orders WHERE symbol = ? ORDER BY filled_at DESC",
-                    (symbol.upper(),),
-                )
-            rows = [row_payload(item) for item in cursor.fetchall()]
-        finally:
-            connection.close()
+        rows = [row_payload(item) for item in list_orders(symbol)]
     matched = 0
     mismatched = 0
     pending = 0
@@ -388,10 +241,10 @@ def ledger_payload(symbol: str) -> dict[str, object]:
     credited = Decimal(0)
     expected = Decimal(0)
     for item in rows:
-        status = as_text(item.get("matched"))
-        if status == "совпало":
+        status = item.get("matched")
+        if status is True:
             matched += 1
-        elif status == "расхождение":
+        elif status is False:
             mismatched += 1
         else:
             pending += 1
@@ -412,9 +265,9 @@ def ledger_payload(symbol: str) -> dict[str, object]:
         "matched": matched,
         "mismatched": mismatched,
         "pending": pending,
-        "expected_fee": money_text(expected),
-        "charged_fee": money_text(charged),
-        "credited_fee": money_text(credited),
+        "expected_fee": json_number(expected),
+        "charged_fee": json_number(charged),
+        "credited_fee": json_number(credited),
     }
 
 

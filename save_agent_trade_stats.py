@@ -1,7 +1,7 @@
 """Сохранить снимок статистики операций агента для дашборда.
 
 Скрипт читает JSON ответа perps_trade_results из stdin
-и пишет cache/agent_trade_stats.json. Сделки не открывает.
+и пишет статистику в PostgreSQL. Сделки не открывает.
 """
 
 from __future__ import annotations
