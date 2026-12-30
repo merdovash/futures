@@ -46,8 +46,11 @@ SMA_SLOW_PERIOD = 18
 CANDLE_LIMIT = 40
 RECENT_CANDLE_COUNT = 4
 CANDLE_MEMORY_TTL = timedelta(seconds=60)
+CANDLE_SYNC_SECONDS = 600
+CANDLE_SYNC_MIN_AGE = timedelta(minutes=5)
 MARKET_MEMORY_TTL = timedelta(seconds=60)
-FUNDING_MEMORY_TTL = timedelta(minutes=15)
+ONE_HOUR = timedelta(hours=1)
+FUNDING_RETRY_TTL = timedelta(minutes=15)
 USUAL_FUNDING_PCT = 0.0032
 GRAM_THIN_VOLUME_USD = 2_000_000.0
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
@@ -191,6 +194,15 @@ class RiskPlan:
 
 
 @dataclass(frozen=True)
+class AnalysisSettings:
+    """Настройки риска и индикаторов, прочитанные один раз на расчёт."""
+
+    risk_overrides: dict[str, RiskPlan]
+    disabled: frozenset[str]
+    inverted: frozenset[str]
+
+
+@dataclass(frozen=True)
 class StrategyGroup:
     name: str
     long_for: int
@@ -275,8 +287,10 @@ _market_cache: list[MarketInfo] | None = None
 _market_cache_at: datetime | None = None
 _candle_memory: dict[int, list[Candle]] = {}
 _candle_memory_at: dict[int, datetime] = {}
+_price_memory_at: dict[int, datetime] = {}
 _funding_memory: dict[int, FundingInfo | None] = {}
 _funding_memory_at: dict[int, datetime] = {}
+_funding_disk_loaded = False
 
 
 def api_call_count() -> int:
@@ -371,35 +385,48 @@ def candle_from_payload(payload: object) -> Candle | None:
         return None
 
 
-def read_candle_disk_cache(market_id: int) -> list[Candle]:
+def cache_time_from_payload(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    return moment
+
+
+def read_candle_disk_cache(market_id: int) -> tuple[list[Candle], datetime | None]:
     path = candle_cache_path(market_id)
     if not path.exists():
-        return []
+        return [], None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return []
+        return [], None
     if not isinstance(payload, dict):
-        return []
+        return [], None
     raw_candles = payload.get("candles")
     if not isinstance(raw_candles, list):
-        return []
+        return [], None
     candles: list[Candle] = []
     for item in raw_candles:
         candle = candle_from_payload(item)
         if candle is not None:
             candles.append(candle)
     candles.sort(key=lambda candle: candle.open_time)
-    return candles
+    return candles, cache_time_from_payload(payload.get("fetched_at"))
 
 
-def write_candle_disk_cache(market_id: int, candles: list[Candle]) -> None:
+def write_candle_disk_cache(market_id: int, candles: list[Candle], fetched_at: datetime) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     path = candle_cache_path(market_id)
     tmp_path = path.with_suffix(".tmp")
     payload = {
         "market_id": market_id,
         "resolution": "4h",
+        "fetched_at": fetched_at.isoformat(),
         "candles": [candle_to_payload(candle) for candle in candles],
     }
     tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -463,9 +490,9 @@ def markets_fetched_at() -> datetime | None:
         return _market_cache_at
 
 
-def candles_fetched_at(market_id: int) -> datetime | None:
+def price_fetched_at(market_id: int) -> datetime | None:
     with CACHE_LOCK:
-        return _candle_memory_at.get(market_id)
+        return _price_memory_at.get(market_id)
 
 
 def load_markets() -> list[MarketInfo]:
@@ -521,39 +548,161 @@ def parse_candle_time(raw_time: object) -> datetime:
     return datetime.fromtimestamp(timestamp, tz=timezone.utc)
 
 
-def load_mark_candles(market_id: int) -> list[Candle]:
+def next_candle_sync(symbol: str, fetched_at: datetime) -> datetime:
+    """Ближайшая сверка свечей. У каждого инструмента свой сдвиг внутри периода."""
+    slot = WATCHLIST.index(symbol) if symbol in WATCHLIST else 0
+    offset = slot * CANDLE_SYNC_SECONDS / len(WATCHLIST)
+    earliest = (fetched_at + CANDLE_SYNC_MIN_AGE).timestamp()
+    cycle_start = (earliest - offset) // CANDLE_SYNC_SECONDS * CANDLE_SYNC_SECONDS
+    return datetime.fromtimestamp(
+        cycle_start + CANDLE_SYNC_SECONDS + offset, tz=timezone.utc
+    )
+
+
+def candles_reusable(
+    market: MarketInfo,
+    candles: list[Candle],
+    fetched_at: datetime,
+    now_utc: datetime,
+) -> bool:
+    bucket = candle_bucket_start(now_utc)
+    if candle_bucket_start(fetched_at) != bucket or fetched_at > now_utc:
+        return False
+    if market.mark_price <= 0.0 or not candles or candles[-1].open_time != bucket:
+        return cache_fresh(fetched_at, CANDLE_MEMORY_TTL, now_utc)
+    return now_utc < next_candle_sync(market.symbol, fetched_at)
+
+
+def with_mark_price(candles: list[Candle], mark_price: float) -> list[Candle]:
+    forming = candles[-1]
+    updated = Candle(
+        open_time=forming.open_time,
+        open_price=forming.open_price,
+        high_price=max(forming.high_price, mark_price),
+        low_price=min(forming.low_price, mark_price),
+        close_price=mark_price,
+    )
+    return candles[:-1] + [updated]
+
+
+def load_mark_candles(market: MarketInfo) -> list[Candle]:
+    """Свечи рынка, у которых текущая свеча обновлена по mark_price."""
+    market_id = market.market_id
     now_utc = datetime.now(tz=timezone.utc)
     with CACHE_LOCK:
-        memory_candles = _candle_memory.get(market_id)
-        memory_at = _candle_memory_at.get(market_id)
-        if memory_candles is not None and cache_fresh(memory_at, CANDLE_MEMORY_TTL, now_utc):
-            return list(memory_candles)
-        disk_candles = read_candle_disk_cache(market_id)
+        cached = _candle_memory.get(market_id)
+        cached_at = _candle_memory_at.get(market_id)
+        if cached is None:
+            cached, cached_at = read_candle_disk_cache(market_id)
+            if cached and cached_at is not None:
+                _candle_memory[market_id] = cached
+                _candle_memory_at[market_id] = cached_at
+                _price_memory_at[market_id] = cached_at
+        if cached_at is not None and candles_reusable(market, cached, cached_at, now_utc):
+            price_at = _price_memory_at.get(market_id, cached_at)
+            if (
+                _market_cache_at is not None
+                and _market_cache_at > price_at
+                and market.mark_price > 0.0
+                and cached
+                and cached[-1].open_time == candle_bucket_start(_market_cache_at)
+            ):
+                cached = with_mark_price(cached, market.mark_price)
+                _candle_memory[market_id] = cached
+                _price_memory_at[market_id] = _market_cache_at
+            return list(cached)
 
-    if candle_cache_has_gap(disk_candles, now_utc):
+    if candle_cache_has_gap(cached, now_utc):
         candles = fetch_mark_candles(market_id, CANDLE_LIMIT)
     else:
         recent = fetch_mark_candles(market_id, RECENT_CANDLE_COUNT)
-        candles = merge_candles(disk_candles, recent)
+        candles = merge_candles(cached, recent)
 
     with CACHE_LOCK:
-        write_candle_disk_cache(market_id, candles)
+        write_candle_disk_cache(market_id, candles, now_utc)
         _candle_memory[market_id] = candles
         _candle_memory_at[market_id] = now_utc
+        _price_memory_at[market_id] = now_utc
     return list(candles)
 
 
+def funding_cache_path() -> Path:
+    return CACHE_DIR / "funding_1h.json"
+
+
+def funding_fresh(
+    funding: FundingInfo | None, fetched_at: datetime | None, now_utc: datetime
+) -> bool:
+    if funding is None:
+        return cache_fresh(fetched_at, FUNDING_RETRY_TTL, now_utc)
+    hour_start = now_utc.replace(minute=0, second=0, microsecond=0)
+    if funding.paid_at >= hour_start:
+        return True
+    if fetched_at is None or fetched_at < funding.paid_at + ONE_HOUR:
+        return False
+    return cache_fresh(fetched_at, FUNDING_RETRY_TTL, now_utc)
+
+
+def read_funding_disk_cache() -> None:
+    try:
+        payload = json.loads(funding_cache_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(payload, dict):
+        return
+    for key, item in payload.items():
+        if not isinstance(key, str) or not key.isdigit() or not isinstance(item, dict):
+            continue
+        fetched_at = cache_time_from_payload(item.get("fetched_at"))
+        if fetched_at is None:
+            continue
+        funding: FundingInfo | None = None
+        if item.get("paid_at") is not None:
+            paid_at = cache_time_from_payload(item.get("paid_at"))
+            direction = item.get("direction")
+            if paid_at is None or not isinstance(direction, str):
+                continue
+            try:
+                rate_pct = as_float(item.get("rate_pct"), "rate_pct")
+            except (RuntimeError, ValueError):
+                continue
+            funding = FundingInfo(rate_pct=rate_pct, direction=direction, paid_at=paid_at)
+        _funding_memory[int(key)] = funding
+        _funding_memory_at[int(key)] = fetched_at
+
+
+def write_funding_disk_cache() -> None:
+    payload: dict[str, dict[str, object]] = {}
+    for market_id, funding in _funding_memory.items():
+        item: dict[str, object] = {"fetched_at": _funding_memory_at[market_id].isoformat()}
+        if funding is not None:
+            item["rate_pct"] = funding.rate_pct
+            item["direction"] = funding.direction
+            item["paid_at"] = funding.paid_at.isoformat()
+        payload[str(market_id)] = item
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = funding_cache_path()
+    tmp_path = path.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp_path.replace(path)
+
+
 def load_funding(market_id: int) -> FundingInfo | None:
+    global _funding_disk_loaded
     now_utc = datetime.now(tz=timezone.utc)
     with CACHE_LOCK:
-        if market_id in _funding_memory and cache_fresh(
-            _funding_memory_at.get(market_id), FUNDING_MEMORY_TTL, now_utc
+        if not _funding_disk_loaded:
+            read_funding_disk_cache()
+            _funding_disk_loaded = True
+        if market_id in _funding_memory and funding_fresh(
+            _funding_memory[market_id], _funding_memory_at.get(market_id), now_utc
         ):
             return _funding_memory[market_id]
     funding = fetch_funding(market_id)
     with CACHE_LOCK:
         _funding_memory[market_id] = funding
         _funding_memory_at[market_id] = now_utc
+        write_funding_disk_cache()
     return funding
 
 
@@ -810,7 +959,10 @@ def save_risk_override(payload: object) -> dict[str, object]:
 
 
 def risk_plan(symbol: str) -> RiskPlan:
-    overrides = load_risk_overrides()
+    return resolve_risk_plan(symbol, load_risk_overrides())
+
+
+def resolve_risk_plan(symbol: str, overrides: dict[str, RiskPlan]) -> RiskPlan:
     if symbol in overrides:
         return overrides[symbol]
     return default_risk_plan(symbol)
@@ -834,17 +986,28 @@ def names_from_settings_list(raw: object, allowed: frozenset[str]) -> frozenset[
     return frozenset(names)
 
 
-def load_disabled_indicators() -> frozenset[str]:
-    payload = read_indicator_settings_file()
+def disabled_from_settings(payload: dict[str, object]) -> frozenset[str]:
     disabled = names_from_settings_list(payload.get("disabled"), INDICATOR_NAMES)
     if len(disabled) >= len(INDICATOR_CATALOG):
         return frozenset()
     return disabled
 
 
-def load_inverted_indicators() -> frozenset[str]:
-    payload = read_indicator_settings_file()
+def inverted_from_settings(payload: dict[str, object]) -> frozenset[str]:
     return names_from_settings_list(payload.get("inverted"), INVERTIBLE_INDICATORS)
+
+
+def load_inverted_indicators() -> frozenset[str]:
+    return inverted_from_settings(read_indicator_settings_file())
+
+
+def load_analysis_settings() -> AnalysisSettings:
+    payload = read_indicator_settings_file()
+    return AnalysisSettings(
+        risk_overrides=load_risk_overrides(),
+        disabled=disabled_from_settings(payload),
+        inverted=inverted_from_settings(payload),
+    )
 
 
 def save_indicator_settings_file(disabled: frozenset[str], inverted: frozenset[str]) -> None:
@@ -976,6 +1139,7 @@ def periods_cover_horizon(now_utc: datetime) -> bool:
 def fill_indicator_period_scores() -> None:
     delete_other_indicator_horizons(RELIABILITY_HORIZON)
     known = load_scored_period_keys(RELIABILITY_HORIZON)
+    overrides = load_risk_overrides()
     now_utc = datetime.now(tz=timezone.utc)
     markets = load_markets()
     candle_history: dict[str, list[Candle]] = {}
@@ -1016,6 +1180,7 @@ def fill_indicator_period_scores() -> None:
         spy_index = candle_index_by_time(spy_candles)
         btc_index = candle_index_by_time(btc_candles)
         market = find_market(markets, symbol)
+        plan = resolve_risk_plan(symbol, overrides)
         last_index = len(asset_candles) - RELIABILITY_HORIZON - 1
         if last_index < SMA_SLOW_PERIOD - 1:
             continue
@@ -1047,7 +1212,7 @@ def fill_indicator_period_scores() -> None:
             change_pct = (future.close_price / candle.close_price - 1.0) * 100.0
             calendar = calendar_block(symbol, decision_at)
             funding = funding_at(funding_history.get(symbol, []), decision_at)
-            rows = evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding)
+            rows = evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding, plan)
             for row in rows:
                 if row.name == "Объём контракта":
                     continue
@@ -1077,6 +1242,7 @@ def aggregate_indicator_reliability() -> dict[str, dict[str, object]]:
         scores[name] = ReliabilityScore(0, 0)
     inverted_sma_score = ReliabilityScore(0, 0)
     inverted_calendar_score = ReliabilityScore(0, 0)
+    overrides = load_risk_overrides()
     stops: dict[str, float] = {}
     for item in load_indicator_period_scores(RELIABILITY_HORIZON):
         score = scores.get(item.indicator_name)
@@ -1084,7 +1250,7 @@ def aggregate_indicator_reliability() -> dict[str, dict[str, object]]:
             continue
         stop_value = stops.get(item.symbol)
         if stop_value is None:
-            stop_value = stop_pct(item.symbol)
+            stop_value = resolve_risk_plan(item.symbol, overrides).stop_pct
             stops[item.symbol] = stop_value
         change_pct = float(item.change_pct)
         add_reliability_sample(score, item.long_ok, item.short_ok, change_pct, stop_value)
@@ -1175,8 +1341,9 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
 
 
 def indicators_settings_payload() -> dict[str, object]:
-    disabled = load_disabled_indicators()
-    inverted = load_inverted_indicators()
+    stored = read_indicator_settings_file()
+    disabled = disabled_from_settings(stored)
+    inverted = inverted_from_settings(stored)
     try:
         reliability = load_indicator_reliability()
     except (RuntimeError, TimeoutError, OSError):
@@ -1270,8 +1437,7 @@ def invert_check_row(row: CheckRow) -> CheckRow:
     )
 
 
-def apply_indicator_inversion(rows: list[CheckRow]) -> list[CheckRow]:
-    inverted = load_inverted_indicators()
+def apply_indicator_inversion(rows: list[CheckRow], inverted: frozenset[str]) -> list[CheckRow]:
     if not inverted:
         return rows
     result: list[CheckRow] = []
@@ -1283,21 +1449,12 @@ def apply_indicator_inversion(rows: list[CheckRow]) -> list[CheckRow]:
     return result
 
 
-def enabled_checks(rows: list[CheckRow]) -> list[CheckRow]:
-    disabled = load_disabled_indicators()
+def enabled_checks(rows: list[CheckRow], disabled: frozenset[str]) -> list[CheckRow]:
     return [row for row in rows if row.name not in disabled]
 
 
-def live_checks(rows: list[CheckRow]) -> list[CheckRow]:
-    return enabled_checks(apply_indicator_inversion(rows))
-
-
-def take_profit_pct(symbol: str) -> float:
-    return risk_plan(symbol).take_profit_pct
-
-
-def stop_pct(symbol: str) -> float:
-    return risk_plan(symbol).stop_pct
+def live_checks(rows: list[CheckRow], settings: AnalysisSettings) -> list[CheckRow]:
+    return enabled_checks(apply_indicator_inversion(rows, settings.inverted), settings.disabled)
 
 
 def is_stock_like(symbol: str) -> bool:
@@ -1411,6 +1568,7 @@ def evaluate_checks(
     calendar: CalendarBlock,
     market: MarketInfo,
     funding: FundingInfo | None,
+    plan: RiskPlan,
 ) -> list[CheckRow]:
     symbol = snapshot.symbol
     closed_dir = candle_direction(snapshot.closed_candle)
@@ -1491,7 +1649,7 @@ def evaluate_checks(
         )
     )
 
-    tp = take_profit_pct(symbol)
+    tp = plan.take_profit_pct
     long_chase = snapshot.change_24h_pct <= tp
     short_chase = snapshot.change_24h_pct >= -tp
     rows.append(
@@ -1504,7 +1662,7 @@ def evaluate_checks(
         )
     )
 
-    max_range = stop_pct(symbol) * 2.0
+    max_range = plan.stop_pct * 2.0
     range_ok = snapshot.range_24h_pct <= max_range
     rows.append(
         CheckRow(
@@ -1612,10 +1770,11 @@ def analyze_symbol(
     candle_cache: dict[int, list[Candle]],
     snapshot_cache: dict[str, TrendSnapshot],
     now_utc: datetime,
+    settings: AnalysisSettings,
 ) -> AssetAnalysis:
     market = find_market(markets, symbol)
     if market.market_id not in candle_cache:
-        candle_cache[market.market_id] = load_mark_candles(market.market_id)
+        candle_cache[market.market_id] = load_mark_candles(market)
     candles = candle_cache[market.market_id]
     if symbol not in snapshot_cache:
         snapshot_cache[symbol] = build_snapshot(symbol, candles, now_utc)
@@ -1625,7 +1784,7 @@ def analyze_symbol(
         if filter_symbol not in snapshot_cache:
             filter_market = find_market(markets, filter_symbol)
             if filter_market.market_id not in candle_cache:
-                candle_cache[filter_market.market_id] = load_mark_candles(filter_market.market_id)
+                candle_cache[filter_market.market_id] = load_mark_candles(filter_market)
             snapshot_cache[filter_symbol] = build_snapshot(
                 filter_symbol,
                 candle_cache[filter_market.market_id],
@@ -1634,6 +1793,7 @@ def analyze_symbol(
 
     funding = load_funding(market.market_id)
     calendar = calendar_block(symbol, now_utc)
+    plan = resolve_risk_plan(symbol, settings.risk_overrides)
     checks = live_checks(
         evaluate_checks(
             snapshot,
@@ -1643,7 +1803,9 @@ def analyze_symbol(
             calendar,
             market,
             funding,
-        )
+            plan,
+        ),
+        settings,
     )
     return AssetAnalysis(
         symbol=symbol,
@@ -1666,18 +1828,18 @@ def analyze_symbol(
         short_for=count_votes(checks, "short")[0],
         short_against=count_votes(checks, "short")[1],
         strategy_count=len(checks),
-        leverage=risk_plan(symbol).leverage,
-        take_profit_pct=risk_plan(symbol).take_profit_pct,
-        stop_pct=risk_plan(symbol).stop_pct,
-        risk_source=risk_plan(symbol).source,
+        leverage=plan.leverage,
+        take_profit_pct=plan.take_profit_pct,
+        stop_pct=plan.stop_pct,
+        risk_source=plan.source,
         candles=build_chart_points(candles, now_utc),
         checks=checks,
         groups=group_checks(checks),
-        notes=extra_notes(symbol, market, funding),
+        notes=extra_notes(market, funding, plan),
     )
 
 
-def extra_notes(symbol: str, market: MarketInfo, funding: FundingInfo | None) -> list[str]:
+def extra_notes(market: MarketInfo, funding: FundingInfo | None, plan: RiskPlan) -> list[str]:
     notes: list[str] = []
     if funding is None:
         notes.append("Фандинг: данных нет.")
@@ -1693,7 +1855,6 @@ def extra_notes(symbol: str, market: MarketInfo, funding: FundingInfo | None) ->
     if market.daily_quote_volume < GRAM_THIN_VOLUME_USD:
         volume_note += " Рынок тонкий, стоп может исполниться с проскальзыванием."
     notes.append(volume_note)
-    plan = risk_plan(symbol)
     notes.append(
         f"Риск-план ({plan.source}): плечо {plan.leverage}×, "
         f"тейк +{plan.take_profit_pct:.1f}%, стоп −{plan.stop_pct:.1f}%."
@@ -1771,10 +1932,11 @@ def analyze_watchlist(now_utc: datetime) -> list[AssetAnalysis]:
     markets = load_markets()
     candle_cache: dict[int, list[Candle]] = {}
     snapshot_cache: dict[str, TrendSnapshot] = {}
+    settings = load_analysis_settings()
     analyses: list[AssetAnalysis] = []
     for symbol in WATCHLIST:
         analyses.append(
-            analyze_symbol(symbol, markets, candle_cache, snapshot_cache, now_utc)
+            analyze_symbol(symbol, markets, candle_cache, snapshot_cache, now_utc, settings)
         )
     return analyses
 
@@ -2014,17 +2176,22 @@ def main(argv: list[str]) -> int:
     try:
         markets = load_markets()
         market = find_market(markets, symbol)
-        snapshot = build_snapshot(symbol, load_mark_candles(market.market_id), now_utc)
+        snapshot = build_snapshot(symbol, load_mark_candles(market), now_utc)
         us100_market = find_market(markets, "US100")
         spy_market = find_market(markets, "SPY")
         btc_market = find_market(markets, "BTC")
-        us100 = build_snapshot("US100", load_mark_candles(us100_market.market_id), now_utc)
-        spy = build_snapshot("SPY", load_mark_candles(spy_market.market_id), now_utc)
-        btc = build_snapshot("BTC", load_mark_candles(btc_market.market_id), now_utc)
+        us100 = build_snapshot("US100", load_mark_candles(us100_market), now_utc)
+        spy = build_snapshot("SPY", load_mark_candles(spy_market), now_utc)
+        btc = build_snapshot("BTC", load_mark_candles(btc_market), now_utc)
         funding = load_funding(market.market_id)
         calendar = calendar_block(symbol, now_utc)
-        rows = live_checks(evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding))
-        notes = extra_notes(symbol, market, funding)
+        settings = load_analysis_settings()
+        plan = resolve_risk_plan(symbol, settings.risk_overrides)
+        rows = live_checks(
+            evaluate_checks(snapshot, us100, spy, btc, calendar, market, funding, plan),
+            settings,
+        )
+        notes = extra_notes(market, funding, plan)
         print_report(snapshot, rows, notes, now_utc)
     except RuntimeError as error:
         print(str(error), file=sys.stderr)

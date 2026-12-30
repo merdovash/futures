@@ -31,12 +31,13 @@ from check_plan_filters import (
     TrendSnapshot,
     analyze_symbol,
     build_snapshot,
-    candles_fetched_at,
     find_market,
     indicators_settings_payload,
+    load_analysis_settings,
     load_indicator_reliability,
     load_mark_candles,
     load_markets,
+    price_fetched_at,
     save_indicator_settings,
     save_risk_override,
     summary_payload,
@@ -411,8 +412,7 @@ def load_agent_positions() -> dict[str, object]:
     }
 
 
-def positions_by_symbol() -> dict[str, dict[str, object]]:
-    snapshot = load_agent_positions()
+def positions_by_symbol(snapshot: dict[str, object]) -> dict[str, dict[str, object]]:
     raw_positions = snapshot.get("positions")
     mapped: dict[str, dict[str, object]] = {}
     if not isinstance(raw_positions, list):
@@ -834,7 +834,12 @@ def remember_positions_refresh(moment: datetime) -> None:
 def positions_refreshed_at() -> datetime | None:
     if _positions_refreshed_at is not None:
         return _positions_refreshed_at
-    snapshot = load_agent_positions()
+    return snapshot_refreshed_at(load_agent_positions())
+
+
+def snapshot_refreshed_at(snapshot: dict[str, object]) -> datetime | None:
+    if _positions_refreshed_at is not None:
+        return _positions_refreshed_at
     unix_raw = snapshot.get("updated_at_unix")
     if isinstance(unix_raw, int):
         return datetime.fromtimestamp(unix_raw, tz=timezone.utc)
@@ -860,22 +865,16 @@ def refresh_live_positions(force: bool = False) -> None:
         remember_positions_refresh(datetime.now(tz=timezone.utc))
 
 
-def data_at_unix_for_market(market_id: int) -> int | None:
+def data_at_unix_for_market(market_id: int, positions_at: datetime | None) -> int | None:
     times: list[datetime] = []
-    price_at = candles_fetched_at(market_id)
+    price_at = price_fetched_at(market_id)
     if price_at is not None:
         times.append(price_at)
-    positions_at = positions_refreshed_at()
     if positions_at is not None:
         times.append(positions_at)
     if not times:
         return None
     return int(min(times).timestamp())
-
-
-def data_at_unix_for(symbol: str) -> int | None:
-    market = find_market(load_markets(), symbol)
-    return data_at_unix_for_market(market.market_id)
 
 
 def lag_seconds_from(data_at_unix: int | None, now_utc: datetime) -> int | None:
@@ -888,13 +887,13 @@ def lag_seconds_from(data_at_unix: int | None, now_utc: datetime) -> int | None:
 
 
 def enrich_open_position(
+    open_positions: dict[str, dict[str, object]],
     symbol: str,
     last_price: float,
     fee_percent: float,
     data_at_unix: int | None,
     now_utc: datetime,
 ) -> dict[str, object] | None:
-    open_positions = positions_by_symbol()
     if symbol not in open_positions:
         return None
     enriched = position_with_pnl(open_positions[symbol], last_price, fee_percent)
@@ -903,23 +902,20 @@ def enrich_open_position(
     return enriched
 
 
-def last_price_for_symbol(symbol: str, now_utc: datetime) -> float:
-    markets = load_markets()
-    market = find_market(markets, symbol)
-    candles = load_mark_candles(market.market_id)
-    snapshot = build_snapshot(symbol, candles, now_utc)
-    return snapshot.last_price
-
-
 def position_card_payload(symbol: str) -> dict[str, object]:
     wanted = symbol.upper()
     if wanted not in WATCHLIST:
         raise RuntimeError(f"Тикер {wanted} не входит в список наблюдения.")
     refresh_live_positions()
     now_utc = datetime.now(tz=timezone.utc)
-    last_price = last_price_for_symbol(wanted, now_utc)
-    data_at_unix = data_at_unix_for(wanted)
+    market = find_market(load_markets(), wanted)
+    last_price = build_snapshot(wanted, load_mark_candles(market), now_utc).last_price
+    positions_snapshot = load_agent_positions()
+    data_at_unix = data_at_unix_for_market(
+        market.market_id, snapshot_refreshed_at(positions_snapshot)
+    )
     position = enrich_open_position(
+        positions_by_symbol(positions_snapshot),
         wanted,
         last_price,
         current_fee_percent(),
@@ -946,9 +942,11 @@ def watchlist_payload() -> dict[str, object]:
     snapshot_cache: dict[str, TrendSnapshot] = {}
     items: list[dict[str, object]] = []
     selected: dict[str, object] | None = None
-    open_positions = positions_by_symbol()
     positions_snapshot = load_agent_positions()
+    open_positions = positions_by_symbol(positions_snapshot)
+    positions_at = snapshot_refreshed_at(positions_snapshot)
     fee_percent = current_fee_percent()
+    settings = load_analysis_settings()
     for symbol in WATCHLIST:
         analysis = analyze_symbol(
             symbol,
@@ -956,10 +954,10 @@ def watchlist_payload() -> dict[str, object]:
             candle_cache,
             snapshot_cache,
             now_utc,
+            settings,
         )
-        payload = analysis_payload(analysis)
         market = find_market(markets, analysis.symbol)
-        data_at_unix = data_at_unix_for_market(market.market_id)
+        data_at_unix = data_at_unix_for_market(market.market_id, positions_at)
         items.append(
             {
                 "symbol": analysis.symbol,
@@ -978,6 +976,7 @@ def watchlist_payload() -> dict[str, object]:
                 "strategy_count": analysis.strategy_count,
                 "position": (
                     enrich_open_position(
+                        open_positions,
                         analysis.symbol,
                         analysis.last_price,
                         fee_percent,
@@ -990,7 +989,7 @@ def watchlist_payload() -> dict[str, object]:
             }
         )
         if selected is None:
-            selected = payload
+            selected = analysis_payload(analysis)
     return {
         "checked_at_msk": datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"),
         "items": items,
@@ -1002,7 +1001,7 @@ def watchlist_payload() -> dict[str, object]:
 def asset_payload(symbol: str) -> dict[str, object]:
     now_utc = datetime.now(tz=timezone.utc)
     markets = load_markets()
-    analysis = analyze_symbol(symbol.upper(), markets, {}, {}, now_utc)
+    analysis = analyze_symbol(symbol.upper(), markets, {}, {}, now_utc, load_analysis_settings())
     return analysis_payload(analysis)
 
 
