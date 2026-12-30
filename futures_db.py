@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
-from typing import Union
+from typing import List, Sequence, Union
 
 import psycopg2
 from psycopg2.extensions import connection as PgConnection
@@ -16,7 +16,8 @@ from psycopg2.extensions import parse_dsn
 
 from portal_auth import load_env_file
 
-SqlParam = Union[str, int, float, bool, bytes, list[str], datetime, Decimal, None]
+# Псевдонимы типов вычисляются при импорте, поэтому здесь typing.List ради Python 3.8.
+SqlParam = Union[str, int, float, bool, bytes, List[str], datetime, Decimal, None]
 SqlParams = Sequence[SqlParam]
 
 

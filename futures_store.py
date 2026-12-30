@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -9,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from futures_db import db_cursor, fetch_all, fetch_one
 
 MSK = timezone(timedelta(hours=3))
+ISO_FRACTION = re.compile(r"(:\d{2})\.(\d+)")
 
 
 @dataclass
@@ -780,6 +782,17 @@ def as_bool(value: object) -> bool | None:
     return None
 
 
+def pad_iso_fraction(match: re.Match[str]) -> str:
+    return match.group(1) + "." + match.group(2)[:6].ljust(6, "0")
+
+
+def normalize_iso(text: str) -> str:
+    """Привести ISO-время к виду, который понимает fromisoformat в Python 3.8."""
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    return ISO_FRACTION.sub(pad_iso_fraction, text, count=1)
+
+
 def as_datetime(value: object) -> datetime | None:
     if isinstance(value, datetime):
         if value.tzinfo is None:
@@ -799,8 +812,7 @@ def as_datetime(value: object) -> datetime | None:
     text = value.strip()
     if text == "":
         return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
+    text = normalize_iso(text)
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:

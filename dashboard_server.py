@@ -57,6 +57,7 @@ from futures_store import (
     load_fee_history,
     load_positions_state,
     load_trade_stats as load_trade_stats_row,
+    normalize_iso,
     save_fee_history,
     save_positions_state,
     save_trade_stats as save_trade_stats_row,
@@ -585,8 +586,7 @@ def parse_when(value: str) -> datetime | None:
     text = value.strip()
     if text == "":
         return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
+    text = normalize_iso(text)
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
