@@ -39,6 +39,6 @@ Walt принимает публичный HTTPS callback. HTTP на поддо�
 
 - id `futures`, subdomain `futures`, port `5176`
 - repo `https://github.com/merdovash/futures.git`, branch `portal-integration`
-- `install: npm ci`, `migrate: false`, `build: npm run build`
+- `install: npm ci`, `migrate: npm run db:migrate`, `build: npm run build`
 
-На VPS должен быть `python3`. Состояние `cache/`, токены Walt, комиссия и риск-оверрайды в git не входят и переживают `git reset --hard`.
+На VPS должен быть `python3` и `DATABASE_URL` общей базы `finance`. Постоянные данные futures лежат в таблицах `futures_*`. Кэш свечей остаётся в `cache/`. Надёжность индикаторов собирается из `futures_indicator_period_scores`.
