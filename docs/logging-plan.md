@@ -202,7 +202,7 @@ const findSession = logged('sql', 'sessions.find', async (id: string) => { ... }
 
 API чтения: `GET /api/logs` и `GET /api/logs/:requestId`.
 
-Доступ есть только у администраторов portal (`users.admin = true`).
+Доступ есть у администраторов portal (`users.admin = true`) и пользователей с правом `users.can_view_logs`.
 
 В приложениях рядом с ошибкой показывается `request_id`. Администратор может перейти по нему в карточку запроса.
 
