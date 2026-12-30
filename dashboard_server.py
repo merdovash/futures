@@ -9,18 +9,21 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
 import sys
 import threading
-import traceback
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import FrameType
+from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
+import app_log as log
 from check_plan_filters import (
     WATCHLIST,
     AssetAnalysis,
@@ -126,6 +129,24 @@ PUBLIC_GET_PATHS = frozenset(
         "/favicon.ico",
     }
 )
+LOGGED_ROUTES = PUBLIC_GET_PATHS | {
+    "/api/asset",
+    "/api/auth/logout",
+    "/api/indicators",
+    "/api/ledger",
+    "/api/position",
+    "/api/positions",
+    "/api/risk",
+    "/api/settings",
+    "/api/summary",
+    "/api/trade-stats",
+    "/api/trade/execute",
+    "/api/trade/preview",
+    "/api/walt/status",
+    "/api/watchlist",
+    "/oauth/callback",
+    "/oauth/start",
+}
 MSK = timezone(timedelta(hours=3))
 POSITIONS_REFRESH_TTL = timedelta(seconds=15)
 LIGHTER_PRICE_TTL = timedelta(seconds=60)
@@ -742,8 +763,8 @@ def dashboard_settings_payload() -> dict[str, object]:
     payload = load_fee_settings()
     try:
         indicators = indicators_settings_payload()
-    except (RuntimeError, TimeoutError, OSError):
-        traceback.print_exc()
+    except (RuntimeError, TimeoutError, OSError) as error:
+        log.error(error)
         indicators = {
             "disabled": [],
             "inverted": [],
@@ -879,7 +900,9 @@ def refresh_live_positions(force: bool = False) -> None:
         try:
             before = positions_signature(load_positions_state().positions)
             save_agent_positions(live_positions_snapshot())
-        except WaltMcpError:
+        except WaltMcpError as error:
+            log.error(error)
+            log.error(error)
             return
         remember_positions_refresh(datetime.now(tz=timezone.utc))
         if positions_signature(load_positions_state().positions) != before:
@@ -1069,8 +1092,46 @@ def trade_execute(payload: object) -> dict[str, object]:
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
+    log_context: log.LogContext | None = None
+    headers_sent = False
+
     def log_message(self, format: str, *args: object) -> None:
-        sys.stdout.write("%s - %s\n" % (self.address_string(), format % args))
+        # Итог запроса пишет app_log, без query-строки.
+        return
+
+    def parse_request(self) -> bool:
+        self.log_context = None
+        self.headers_sent = False
+        return super().parse_request()
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        super().send_response(code, message)
+        self.headers_sent = True
+        if self.log_context is not None:
+            self.log_context.status = code
+            self.send_header(log.REQUEST_ID_HEADER, self.log_context.request_id)
+
+    def logged_dispatch(self, method: str, handler: Callable[[], None]) -> None:
+        path = urlparse(self.path).path
+        route = path if path in LOGGED_ROUTES else "(unknown)"
+        quiet = path in PUBLIC_GET_PATHS and not path.startswith("/api/")
+        incoming = self.headers.get(log.REQUEST_ID_HEADER)
+        try:
+            with log.request_context(method, route, incoming, quiet) as context:
+                self.log_context = context
+                handler()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+        except Exception:
+            self.close_connection = True
+            if self.log_context is not None and not self.headers_sent:
+                self.send_json(500, {"error": "Внутренняя ошибка сервера."})
+
+    def do_GET(self) -> None:
+        self.logged_dispatch("GET", self.handle_get)
+
+    def do_POST(self) -> None:
+        self.logged_dispatch("POST", self.handle_post)
 
     def send_bytes(self, status: int, content_type: str, body: bytes) -> None:
         self.send_response(status)
@@ -1096,6 +1157,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             user = user_from_cookie(self.cookie_header())
         except PortalAuthError as error:
+            log.error(error)
             self.send_json(502, {"error": str(error)})
             return False
         if user is None:
@@ -1103,12 +1165,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def do_GET(self) -> None:
+    def handle_get(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/auth/me":
             try:
                 self.send_json(200, auth_me_payload(self.cookie_header()))
             except PortalAuthError as error:
+                log.error(error)
                 self.send_json(502, {"error": str(error)})
             return
         if parsed.path not in PUBLIC_GET_PATHS and not self.require_portal_user():
@@ -1172,6 +1235,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 try:
                     finish_oauth(query)
                 except WaltMcpError as error:
+                    log.error(error)
                     body = (
                         "<!DOCTYPE html><html lang=\"ru\"><body>"
                         f"<p>{str(error)}</p>"
@@ -1208,26 +1272,30 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json(200, position_card_payload(symbols[0]))
                 return
         except WaltMcpError as error:
+            log.error(error)
             self.send_json(502, {"error": str(error)})
             return
         except RuntimeError as error:
+            log.error(error)
             self.send_json(502, {"error": str(error)})
             return
         except (TimeoutError, OSError) as error:
+            log.error(error)
             self.send_json(502, {"error": str(error)})
             return
-        except Exception:
-            traceback.print_exc()
+        except Exception as error:
+            log.error(error)
             self.send_json(500, {"error": "Внутренняя ошибка сервера."})
             return
         self.send_json(404, {"error": "Страница не найдена."})
 
-    def do_POST(self) -> None:
+    def handle_post(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/auth/logout":
             try:
                 set_cookies = logout_via_portal(self.cookie_header())
             except PortalAuthError as error:
+                log.error(error)
                 self.send_json(502, {"error": str(error)})
                 return
             body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
@@ -1256,7 +1324,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         length_raw = self.headers.get("Content-Length", "0")
         try:
             length = int(length_raw)
-        except ValueError:
+        except ValueError as error:
+            log.error(error)
             self.send_json(400, {"error": "Некорректный Content-Length."})
             return
         raw_body = self.rfile.read(length)
@@ -1279,20 +1348,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 snapshot = trade_execute(payload)
             else:
                 snapshot = save_trade_stats(payload)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            log.error(error)
             self.send_json(400, {"error": "Тело запроса должно быть JSON."})
             return
         except WaltMcpError as error:
+            log.error(error)
             self.send_json(400, {"error": str(error)})
             return
         except RuntimeError as error:
+            log.error(error)
             self.send_json(400, {"error": str(error)})
             return
         except (TimeoutError, OSError) as error:
+            log.error(error)
             self.send_json(502, {"error": str(error)})
             return
-        except Exception:
-            traceback.print_exc()
+        except Exception as error:
+            log.error(error)
             self.send_json(500, {"error": "Внутренняя ошибка сервера."})
             return
         self.send_json(200, snapshot)
@@ -1497,16 +1570,26 @@ def parse_listen_args(argv: list[str]) -> tuple[str, int, bool]:
     return host, port, enable_https
 
 
+def warm_up_reliability() -> None:
+    with log.job_context("indicator_reliability"):
+        load_indicator_reliability()
+
+
+def stop_on_signal(_signum: int, _frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
+
+
 def main() -> int:
     load_env_file()
+    log.configure("futures")
     try:
         migrate()
     except (DatabaseError, OSError) as error:
-        print(str(error), file=sys.stderr)
+        log.error(error)
         return 1
     host, port, enable_https = parse_listen_args(sys.argv[1:])
     lan_ip = lan_address()
-    threading.Thread(target=load_indicator_reliability, daemon=True).start()
+    threading.Thread(target=warm_up_reliability, daemon=True).start()
     threading.Thread(target=keep_trade_stats_fresh, daemon=True).start()
     server = ThreadingHTTPServer((host, port), DashboardHandler)
     https_server = start_https_server() if enable_https else None
@@ -1520,6 +1603,8 @@ def main() -> int:
     if auth_required():
         print("Вход через portal включён.")
     print("Остановка: Ctrl+C")
+    signal.signal(signal.SIGTERM, stop_on_signal)
+    log.info("Сервер запущен")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1529,6 +1614,7 @@ def main() -> int:
         if https_server is not None:
             https_server.shutdown()
             https_server.server_close()
+        log.shutdown()
     return 0
 
 

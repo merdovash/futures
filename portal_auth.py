@@ -9,6 +9,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+import app_log as log
+
 
 ROOT = Path(__file__).resolve().parent
 ENV_FILE = ROOT / ".env"
@@ -24,6 +26,7 @@ USER_AGENT = (
 class AuthUser:
     id: str
     email: str
+    can_view_logs: bool = False
 
 
 class PortalAuthError(RuntimeError):
@@ -110,12 +113,26 @@ def _portal_request(
     method: str,
     cookie_header: str,
 ) -> tuple[int, dict[str, object], list[str]]:
+    with log.span("call", portal_auth_base() + path) as span:
+        result = _send_portal_request(path, method, cookie_header)
+        span.set_status(result[0])
+        return result
+
+
+def _send_portal_request(
+    path: str,
+    method: str,
+    cookie_header: str,
+) -> tuple[int, dict[str, object], list[str]]:
     base = portal_auth_base()
     if base == "":
         raise PortalAuthError("Не задан PORTAL_URL.")
     request = urllib.request.Request(base + path, method=method)
     request.add_header("User-Agent", USER_AGENT)
     request.add_header("Accept", "application/json")
+    request_id = log.current_request_id()
+    if request_id != "":
+        request.add_header(log.REQUEST_ID_HEADER, request_id)
     if cookie_header != "":
         request.add_header("Cookie", cookie_header)
     set_cookies: list[str] = []
@@ -159,7 +176,9 @@ def user_from_cookie(cookie_header: str | None) -> AuthUser | None:
     email = _as_text(user.get("email"))
     if user_id == "":
         return None
-    return AuthUser(id=user_id, email=email)
+    return AuthUser(
+        id=user_id, email=email, can_view_logs=payload.get("canViewLogs") is True
+    )
 
 
 def logout_via_portal(cookie_header: str | None) -> list[str]:
@@ -185,4 +204,5 @@ def auth_me_payload(cookie_header: str | None) -> dict[str, object]:
     }
     if user is not None:
         payload["user"] = {"id": user.id, "email": user.email}
+        payload["canViewLogs"] = user.can_view_logs
     return payload

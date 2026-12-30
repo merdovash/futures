@@ -19,6 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Iterable
 
+import app_log as log
 from futures_store import (
     IndicatorPeriodScore,
     IndicatorScoreRun,
@@ -304,13 +305,14 @@ def fetch_json(path: str, query: dict[str, str]) -> dict[str, object]:
     if query:
         url = url + "?" + urllib.parse.urlencode(query)
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise RuntimeError(f"Не удалось получить данные Lighter: {error}") from error
-    if not isinstance(payload, dict):
-        raise RuntimeError("Lighter вернул неожиданный ответ.")
+    with log.span("call", url):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise RuntimeError(f"Не удалось получить данные Lighter: {error}") from error
+        if not isinstance(payload, dict):
+            raise RuntimeError("Lighter вернул неожиданный ответ.")
     return payload
 
 
@@ -1153,7 +1155,8 @@ def fill_indicator_period_scores() -> None:
             market = find_market(markets, symbol)
             candles = fetch_mark_candles(market.market_id, RELIABILITY_CANDLES)
             closed, _forming = split_closed_and_forming(candles, now_utc)
-        except RuntimeError:
+        except RuntimeError as error:
+            log.error(error)
             continue
         candle_history[symbol] = closed
         if symbol in WATCHLIST:
@@ -1162,7 +1165,8 @@ def fill_indicator_period_scores() -> None:
                     market.market_id,
                     RELIABILITY_CANDLES * 4,
                 )
-            except RuntimeError:
+            except RuntimeError as error:
+                log.error(error)
                 funding_history[symbol] = []
     for symbol in WATCHLIST:
         asset_candles = candle_history.get(symbol)
@@ -1329,7 +1333,8 @@ def load_indicator_reliability() -> dict[str, dict[str, object]]:
             if not periods_cover_horizon(now_utc):
                 fill_indicator_period_scores()
             computed = aggregate_indicator_reliability()
-        except (RuntimeError, TimeoutError, OSError):
+        except (RuntimeError, TimeoutError, OSError) as error:
+            log.error(error)
             return {}
         if not reliability_has_samples(computed):
             return computed
@@ -1346,7 +1351,8 @@ def indicators_settings_payload() -> dict[str, object]:
     inverted = inverted_from_settings(stored)
     try:
         reliability = load_indicator_reliability()
-    except (RuntimeError, TimeoutError, OSError):
+    except (RuntimeError, TimeoutError, OSError) as error:
+        log.error(error)
         reliability = {}
     indicators: list[dict[str, object]] = []
     for name, group in INDICATOR_CATALOG:

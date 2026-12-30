@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 from psycopg2.extras import execute_values
 
+import app_log as log
 from futures_db import db_cursor, fetch_all, fetch_one
 
 MSK = timezone(timedelta(hours=3))
@@ -207,6 +208,7 @@ def as_int(value: object) -> int | None:
     return None
 
 
+@log.logged("sql")
 def load_fee_history() -> list[FeeRecord]:
     rows = fetch_all(
         """
@@ -232,6 +234,7 @@ def load_fee_history() -> list[FeeRecord]:
     return history
 
 
+@log.logged("sql")
 def save_fee_history(history: list[FeeRecord]) -> None:
     with db_cursor() as cursor:
         cursor.execute("DELETE FROM futures_fee_history")
@@ -245,6 +248,7 @@ def save_fee_history(history: list[FeeRecord]) -> None:
             )
 
 
+@log.logged("sql")
 def load_indicator_settings() -> IndicatorSettings:
     row = fetch_one(
         "SELECT disabled, inverted FROM futures_indicator_settings WHERE id = 1"
@@ -266,6 +270,7 @@ def load_indicator_settings() -> IndicatorSettings:
     return IndicatorSettings(disabled=disabled, inverted=inverted)
 
 
+@log.logged("sql")
 def save_indicator_settings(disabled: list[str], inverted: list[str]) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -280,6 +285,7 @@ def save_indicator_settings(disabled: list[str], inverted: list[str]) -> None:
         )
 
 
+@log.logged("sql")
 def load_risk_overrides() -> list[RiskOverride]:
     rows = fetch_all(
         """
@@ -307,6 +313,7 @@ def load_risk_overrides() -> list[RiskOverride]:
     return overrides
 
 
+@log.logged("sql")
 def save_risk_overrides(overrides: list[RiskOverride]) -> None:
     with db_cursor() as cursor:
         cursor.execute("DELETE FROM futures_risk_overrides")
@@ -360,6 +367,7 @@ def position_from_row(row: tuple[object, ...]) -> StoredPosition | None:
     )
 
 
+@log.logged("sql")
 def load_positions_state() -> PositionsState:
     state = fetch_one(
         "SELECT updated_at FROM futures_positions_state WHERE id = 1"
@@ -378,6 +386,7 @@ def load_positions_state() -> PositionsState:
     )
 
 
+@log.logged("sql")
 def save_positions_state(state: PositionsState) -> None:
     with db_cursor() as cursor:
         cursor.execute("DELETE FROM futures_positions")
@@ -443,6 +452,7 @@ def empty_trade_stats() -> TradeStatsRecord:
     )
 
 
+@log.logged("sql")
 def load_trade_stats() -> TradeStatsRecord:
     row = fetch_one(
         """
@@ -495,6 +505,7 @@ def load_trade_stats() -> TradeStatsRecord:
     )
 
 
+@log.logged("sql")
 def save_trade_stats(record: TradeStatsRecord) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -557,6 +568,7 @@ def save_trade_stats(record: TradeStatsRecord) -> None:
             )
 
 
+@log.logged("sql")
 def load_walt_tokens() -> WaltTokensRecord | None:
     row = fetch_one(
         """
@@ -582,6 +594,7 @@ def load_walt_tokens() -> WaltTokensRecord | None:
     )
 
 
+@log.logged("sql")
 def save_walt_tokens(tokens: WaltTokensRecord) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -608,6 +621,7 @@ def save_walt_tokens(tokens: WaltTokensRecord) -> None:
         )
 
 
+@log.logged("sql")
 def load_pending_oauth() -> PendingOAuthRecord | None:
     row = fetch_one(
         """
@@ -631,6 +645,7 @@ def load_pending_oauth() -> PendingOAuthRecord | None:
     )
 
 
+@log.logged("sql")
 def save_pending_oauth(pending: PendingOAuthRecord) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -653,6 +668,7 @@ def save_pending_oauth(pending: PendingOAuthRecord) -> None:
         )
 
 
+@log.logged("sql")
 def clear_pending_oauth() -> None:
     with db_cursor() as cursor:
         cursor.execute("DELETE FROM futures_walt_oauth_pending WHERE id = 1")
@@ -717,6 +733,7 @@ def save_order(order: OrderRecord) -> None:
     save_orders([order])
 
 
+@log.logged("sql")
 def save_orders(orders: list[OrderRecord]) -> None:
     if not orders:
         return
@@ -732,6 +749,7 @@ def save_orders(orders: list[OrderRecord]) -> None:
         )
 
 
+@log.logged("sql")
 def settled_order_ids(order_ids: list[str]) -> set[str]:
     if not order_ids:
         return set()
@@ -742,6 +760,7 @@ def settled_order_ids(order_ids: list[str]) -> set[str]:
     return {as_text(row[0]) for row in rows}
 
 
+@log.logged("sql")
 def unsettled_order_ids(limit: int) -> list[str]:
     rows = fetch_all(
         """
@@ -755,6 +774,7 @@ def unsettled_order_ids(limit: int) -> list[str]:
     return [as_text(row[0]) for row in rows]
 
 
+@log.logged("sql")
 def mark_order_checked(order_id: str, checked_at: datetime) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -771,6 +791,7 @@ class HistorySyncState:
     archive_from: datetime | None
 
 
+@log.logged("sql")
 def load_history_sync() -> HistorySyncState:
     row = fetch_one(
         """
@@ -785,6 +806,7 @@ def load_history_sync() -> HistorySyncState:
     )
 
 
+@log.logged("sql")
 def save_orders_sync(synced_until: datetime | None) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -798,6 +820,7 @@ def save_orders_sync(synced_until: datetime | None) -> None:
         )
 
 
+@log.logged("sql")
 def save_stats_sync(synced_at: datetime) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -806,6 +829,7 @@ def save_stats_sync(synced_at: datetime) -> None:
         )
 
 
+@log.logged("sql")
 def replace_closed_trades(since: datetime, trades: list[StoredTrade], continuous: bool) -> None:
     """Заменить накопленные сделки начиная с since свежим списком Walt."""
     with db_cursor() as cursor:
@@ -832,6 +856,7 @@ def replace_closed_trades(since: datetime, trades: list[StoredTrade], continuous
             )
 
 
+@log.logged("sql")
 def load_closed_trades(since: datetime | None) -> list[StoredTrade]:
     rows = fetch_all(
         """
@@ -883,6 +908,7 @@ CLOSED_POSITION_COLUMN_NAMES = (
 )
 
 
+@log.logged("sql")
 def save_closed_positions(positions: list[ClosedPosition]) -> None:
     if not positions:
         return
@@ -902,6 +928,7 @@ def save_closed_positions(positions: list[ClosedPosition]) -> None:
         )
 
 
+@log.logged("sql")
 def load_closed_positions() -> list[ClosedPosition]:
     rows = fetch_all(
         f"""
@@ -932,6 +959,7 @@ def load_closed_positions() -> list[ClosedPosition]:
     ]
 
 
+@log.logged("sql")
 def list_orders(symbol: str) -> list[OrderRecord]:
     if symbol == "":
         rows = fetch_all(
@@ -953,6 +981,7 @@ def list_orders(symbol: str) -> list[OrderRecord]:
     return orders
 
 
+@log.logged("sql")
 def orders_count() -> int:
     row = fetch_one("SELECT COUNT(*) FROM futures_orders")
     if row is None:
@@ -1045,6 +1074,7 @@ def iso_text(value: datetime | None) -> str:
     return text
 
 
+@log.logged("sql")
 def load_scored_period_keys(horizon_candles: int) -> set[tuple[str, datetime]]:
     rows = fetch_all(
         """
@@ -1065,6 +1095,7 @@ def load_scored_period_keys(horizon_candles: int) -> set[tuple[str, datetime]]:
     return keys
 
 
+@log.logged("sql")
 def latest_indicator_periods(horizon_candles: int) -> dict[str, datetime]:
     rows = fetch_all(
         """
@@ -1085,6 +1116,7 @@ def latest_indicator_periods(horizon_candles: int) -> dict[str, datetime]:
     return latest
 
 
+@log.logged("sql")
 def save_indicator_period_scores(scores: list[IndicatorPeriodScore]) -> None:
     if not scores:
         return
@@ -1116,6 +1148,7 @@ def save_indicator_period_scores(scores: list[IndicatorPeriodScore]) -> None:
         )
 
 
+@log.logged("sql")
 def delete_indicator_period_scores_before(symbol: str, oldest: datetime) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -1127,6 +1160,7 @@ def delete_indicator_period_scores_before(symbol: str, oldest: datetime) -> None
         )
 
 
+@log.logged("sql")
 def delete_other_indicator_horizons(horizon_candles: int) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -1138,6 +1172,7 @@ def delete_other_indicator_horizons(horizon_candles: int) -> None:
         )
 
 
+@log.logged("sql")
 def load_indicator_period_scores(horizon_candles: int) -> list[IndicatorPeriodScore]:
     rows = fetch_all(
         """
@@ -1181,6 +1216,7 @@ def load_indicator_period_scores(horizon_candles: int) -> list[IndicatorPeriodSc
     return scores
 
 
+@log.logged("sql")
 def load_indicator_score_run() -> IndicatorScoreRun | None:
     row = fetch_one(
         """
@@ -1198,6 +1234,7 @@ def load_indicator_score_run() -> IndicatorScoreRun | None:
     return IndicatorScoreRun(checked_at=checked_at, horizon_candles=horizon)
 
 
+@log.logged("sql")
 def save_indicator_score_run(run: IndicatorScoreRun) -> None:
     with db_cursor() as cursor:
         cursor.execute(
@@ -1212,6 +1249,7 @@ def save_indicator_score_run(run: IndicatorScoreRun) -> None:
         )
 
 
+@log.logged("sql")
 def fee_history_count() -> int:
     row = fetch_one("SELECT COUNT(*) FROM futures_fee_history")
     if row is None:

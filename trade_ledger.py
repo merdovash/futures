@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import threading
 import time
-import traceback
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
+import app_log as log
 from futures_store import (
     ClosedPosition,
     HistorySyncState,
@@ -275,7 +275,8 @@ def is_closing_order(order: OrderRecord) -> bool:
 def add_listed_closed_positions(positions: dict[str, ClosedPosition], synced_at: datetime) -> None:
     try:
         payload = json_object(call_tool("perps_list_positions", {"statuses": ["closed"]}))
-    except WaltMcpError:
+    except WaltMcpError as error:
+        log.error(error)
         return
     for item in json_list(payload.get("positions")):
         position = closed_position_from_payload(item, synced_at)
@@ -307,7 +308,8 @@ def sync_orders_locked() -> int:
         for order_id in missing[:RECHECK_LIMIT]:
             try:
                 payload = json_object(call_tool("perps_get_order", {"orderId": order_id}))
-            except WaltMcpError:
+            except WaltMcpError as error:
+                log.error(error)
                 mark_order_checked(order_id, synced_at)
                 continue
             items.append(payload.get("order"))
@@ -449,7 +451,8 @@ def refresh_trade_stats() -> None:
             if last is None or now - last > timedelta(days=STATS_DAYS - 1):
                 backfill = fetch_trade_results(BACKFILL_DAYS, now)
             record = fetch_trade_results(STATS_DAYS, now)
-        except (WaltMcpError, OSError):
+        except (WaltMcpError, OSError) as error:
+            log.error(error)
             _stats_failed_at = now
             _stats_due = _stats_due or after_trade
             return
@@ -470,9 +473,10 @@ def keep_trade_stats_fresh() -> None:
     """Фоновый цикл: копит историю, даже когда дашборд закрыт."""
     while True:
         try:
-            refresh_trade_stats()
+            with log.job_context("trade_stats_refresh", only_active=True):
+                refresh_trade_stats()
         except Exception:
-            traceback.print_exc()
+            pass  # Ошибку уже записал контекст задачи.
         time.sleep(STATS_LOOP_SECONDS)
 
 
@@ -640,5 +644,6 @@ def sync_if_connected() -> None:
         return
     try:
         sync_orders()
-    except WaltMcpError:
+    except WaltMcpError as error:
+        log.error(error)
         return

@@ -1366,6 +1366,7 @@
     .legend { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--muted); }
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
     .error { color: var(--red); padding: 16px; }
+    .error-request { display: block; margin-top: 6px; font-size: 12px; color: inherit; opacity: 0.8; overflow-wrap: anywhere; }
     @media (max-width: 1100px) {
       html, body {
         height: auto;
@@ -1987,9 +1988,29 @@
       return `<span class="${cls}">${sign}${number.toFixed(2)}%</span>`;
     }
 
+    const errorRequestIds = new Map();
+    let logsPortalUrl = "";
+
+    function apiError(response, message) {
+      const requestId = response.headers.get("X-Request-Id");
+      if (requestId) errorRequestIds.set(message, requestId);
+      return new Error(message);
+    }
+
     function setError(message) {
       errorEl.hidden = !message;
       errorEl.textContent = message || "";
+      const requestId = message && errorRequestIds.get(message);
+      if (!requestId) return;
+      const note = document.createElement(logsPortalUrl ? "a" : "span");
+      note.className = "error-request";
+      note.textContent = `Запрос ${requestId}`;
+      if (logsPortalUrl) {
+        note.href = `${logsPortalUrl}/?logs=${encodeURIComponent(requestId)}`;
+        note.target = "_blank";
+        note.rel = "noopener";
+      }
+      errorEl.appendChild(note);
     }
 
     function voteText(side, votesFor, votesAgainst, total) {
@@ -2731,7 +2752,7 @@
         const response = await fetch(`/api/position?symbol=${encodeURIComponent(symbol)}`);
         const payload = await response.json();
         if (seq !== positionCardFetchSeq || openPositionSymbol !== symbol || positionCardEl.hidden) return;
-        if (!response.ok) throw new Error(payload.error || "Ошибка обновления позиции");
+        if (!response.ok) throw apiError(response, payload.error || "Ошибка обновления позиции");
         if (typeof payload.server_time_unix === "number") {
           positionCardClockOffset = payload.server_time_unix - Date.now() / 1000;
         }
@@ -3399,7 +3420,7 @@
       if (!ledger) feeLedgerSummaryEl.textContent = "Считаю сверку...";
       const response = await fetch(`/api/ledger${query}`);
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка сверки комиссии");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка сверки комиссии");
       ledger = payload;
       renderLedger();
     }
@@ -3419,7 +3440,7 @@
     async function loadWaltStatus() {
       const response = await fetch("/api/walt/status");
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка статуса Walt");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка статуса Walt");
       waltStatus = payload;
       renderTradeBar();
     }
@@ -3440,7 +3461,7 @@
           body: JSON.stringify(body),
         });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "Ошибка превью сделки");
+        if (!response.ok) throw apiError(response, payload.error || "Ошибка превью сделки");
         openTradeCard(payload);
       } finally {
         tradeBusy = false;
@@ -3461,7 +3482,7 @@
           body: JSON.stringify({ preview_id: pendingPreviewId }),
         });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "Ошибка исполнения сделки");
+        if (!response.ok) throw apiError(response, payload.error || "Ошибка исполнения сделки");
         closeTradeCard();
         await loadWatchlist();
         await loadWaltStatus();
@@ -3780,7 +3801,7 @@
       renderWatchlist();
       const response = await fetch(`/api/asset?symbol=${encodeURIComponent(symbol)}`);
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки актива");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка загрузки актива");
       currentAsset = payload;
       renderChecks(payload);
       applyMainView();
@@ -4016,7 +4037,7 @@
         }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка сохранения индикаторов");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка сохранения индикаторов");
       renderSettings(payload);
       renderIndicatorSettings(payload.indicators);
       await loadWatchlist();
@@ -4025,7 +4046,7 @@
     async function loadSettings() {
       const response = await fetch("/api/settings");
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки настроек");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка загрузки настроек");
       renderSettings(payload);
     }
 
@@ -4037,7 +4058,7 @@
         body: JSON.stringify({ fee_percent: feePercentEl.value }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка сохранения комиссии");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка сохранения комиссии");
       renderSettings(payload);
       await loadTradeStats();
       await loadLedger();
@@ -4046,7 +4067,7 @@
     async function loadTradeStats() {
       const response = await fetch("/api/trade-stats");
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки статистики");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка загрузки статистики");
       tradeStats = payload;
       if (viewMode === "all-stats") {
         renderAllStatsHeader();
@@ -4061,7 +4082,7 @@
       statusEl.textContent = "Загрузка рынка...";
       const response = await fetch("/api/watchlist");
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка загрузки списка");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка загрузки списка");
       watchItems = payload.items || [];
       if (!watchItems.some((item) => item.symbol === currentSymbol) && watchItems.length) {
         currentSymbol = watchItems[0].symbol;
@@ -4203,7 +4224,7 @@
         }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Ошибка сохранения риск-плана");
+      if (!response.ok) throw apiError(response, payload.error || "Ошибка сохранения риск-плана");
       closeRiskCard();
       await loadWatchlist();
     }
@@ -4504,12 +4525,13 @@
     async function ensurePortalAuth() {
       const response = await fetch("/api/auth/me");
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Не удалось проверить вход");
+      if (!response.ok) throw apiError(response, payload.error || "Не удалось проверить вход");
       if (payload.authRequired && !payload.user) {
         showLoginGate(payload.portalUrl);
         return false;
       }
       loginGateEl.hidden = true;
+      logsPortalUrl = payload.canViewLogs ? String(payload.portalUrl || "").replace(/\/$/, "") : "";
       showPortalUser(payload.user);
       return true;
     }

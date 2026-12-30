@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+import app_log as log
 from check_plan_filters import WATCHLIST, risk_plan
 from futures_store import (
     PendingOAuthRecord,
@@ -176,6 +177,21 @@ def b64url(raw: bytes) -> str:
 
 
 def http_request(
+    url: str,
+    method: str,
+    headers: dict[str, str],
+    body: bytes | None,
+) -> tuple[int, dict[str, str], bytes]:
+    if url == MCP_URL:
+        # Вызовы MCP логируются по имени инструмента.
+        return send_http(url, method, headers, body)
+    with log.span("call", url) as span:
+        result = send_http(url, method, headers, body)
+        span.set_status(result[0])
+        return result
+
+
+def send_http(
     url: str,
     method: str,
     headers: dict[str, str],
@@ -529,6 +545,7 @@ def mcp_post(
     return status, headers, parsed
 
 
+@log.logged("call", name="walt.initialize")
 def initialize_session(tokens: OAuthTokens) -> McpSession:
     request_id = 1
     status, headers, payload = mcp_post(
@@ -619,6 +636,11 @@ def call_tool(name: str, arguments: dict[str, object]) -> object:
 
 
 def call_tool_once(tokens: OAuthTokens, name: str, arguments: dict[str, object]) -> object:
+    with log.span("call", f"walt.{name}"):
+        return invoke_tool(tokens, name, arguments)
+
+
+def invoke_tool(tokens: OAuthTokens, name: str, arguments: dict[str, object]) -> object:
     session = ensure_session(tokens)
     with SESSION_LOCK:
         request_id = session.next_id
@@ -675,6 +697,7 @@ def walt_status() -> dict[str, object]:
         if payload["balance_usdt"] is None:
             payload["balance_usdt"] = "0"
     except WaltMcpError as error:
+        log.error(error)
         payload["issues"] = [str(error)]
         payload["can_trade"] = False
     return payload
